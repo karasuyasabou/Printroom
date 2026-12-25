@@ -50,6 +50,26 @@ struct EditorKeyboardRoutingTests {
       isARepeat: repeatKey, keyCode: code))
   }
 
+  @Test func exclusionShortcutTogglesSelectionWithoutRepeatsOrTextInterference() throws {
+    let (model, window, router, thumbnails) = fixture()
+    defer { router.stopMonitoring(); window.close() }
+    model.selectAll()
+    #expect(router.handle(try key(7, "x", window: window), from: window))
+    #expect(model.project?.frames.allSatisfy(\.isExcluded) == true)
+    #expect(router.handle(try key(7, "x", window: window, repeatKey: true), from: window))
+    #expect(model.project?.frames.allSatisfy(\.isExcluded) == true)
+    let text = NSTextView(frame: .zero)
+    window.contentView?.addSubview(text)
+    window.makeFirstResponder(text)
+    #expect(!router.handle(try key(7, "x", window: window), from: window))
+    window.makeFirstResponder(thumbnails)
+    #expect(!router.handle(try key(7, "x", window: window, modifiers: [.command]), from: window))
+    #expect(router.handle(try key(7, "x", window: window), from: window))
+    #expect(model.project?.frames.allSatisfy { !$0.isExcluded } == true)
+    model.undo()
+    #expect(model.project?.frames.allSatisfy(\.isExcluded) == true)
+  }
+
   @Test func returnAndKeypadEnterConfirmPendingCropWithoutRepeating() throws {
     for code: UInt16 in [36, 76] {
       let (model, window, router, thumbnails) = fixture()

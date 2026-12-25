@@ -46,6 +46,7 @@ struct KeyboardShortcutsView: View {
           group("照片与预览") {
             row("[ / ]", "向左 / 向右旋转 90°")
             row("⌘F", "按当前画面水平翻转")
+            row("X", "排除 / 取消排除所选照片")
             row("I", "开启 / 取消 Final 中性点吸管")
             row("⌘⇧E", "导出当前照片")
           }

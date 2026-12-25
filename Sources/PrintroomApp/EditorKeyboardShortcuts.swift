@@ -129,6 +129,10 @@ struct EditorKeyboardShortcuts: NSViewRepresentable {
       model.cancelNeutralPicker()
       return true
     }
+    if key == "x" {
+      if !event.isARepeat { model.toggleExclusion() }
+      return true
+    }
     if key == "i" {
       if !event.isARepeat { model.toggleNeutralPicker() }
       return true

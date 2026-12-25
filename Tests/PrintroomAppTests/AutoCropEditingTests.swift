@@ -118,6 +118,27 @@ struct AutoCropEditingTests {
     }
   }
 
+  @Test func excludedFramesNeverEnterCropAnalysis() async throws {
+    let model = EditorModel()
+    let folder = try fixture(model)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    model.open(folder)
+    try await waitForProxyImport(model)
+    try await loaded(model)
+    let id = try #require(model.project?.frames.first?.id)
+    model.toggleExclusion(for: id)
+    model.autoCropRunner = { inputs, targets, _, _ in
+      #expect(inputs.count == 2)
+      #expect(!inputs.contains { $0.id == id })
+      #expect(!targets.contains(id))
+      return try Self.outputs(inputs, targets)
+    }
+    model.startAutoCrop(preserveExisting: false)
+    try await until("crop completed", { !model.isAutoCropping })
+    #expect(model.project?.frames.first?.crop == nil)
+    #expect(model.project?.frames.dropFirst().allSatisfy { $0.crop != nil } == true)
+  }
+
   @Test func specifiedRatioIsValidatedAndForwarded() async throws {
     let model = EditorModel()
     let folder = try fixture(model)

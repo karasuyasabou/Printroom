@@ -573,6 +573,8 @@ struct EditorView: View {
               index, frame in
               if frame.isMissing {
                 thumbnail(frame, index: index).id(frame.id).contextMenu {
+                  Button(model.exclusionActionTitle(for: frame.id) + "（X）") { model.toggleExclusion(for: frame.id) }
+                    .disabled(!model.canToggleExclusion)
                   Button("重新定位此照片…") { model.relocatePanel(frame.id) }
                 }
               } else {
@@ -585,6 +587,9 @@ struct EditorView: View {
                   thumbnail(frame, index: index).contentShape(Rectangle())
                 }.buttonStyle(FilmstripButtonStyle()).id(frame.id)
                   .contextMenu {
+                    Button(model.exclusionActionTitle(for: frame.id) + "（X）") { model.toggleExclusion(for: frame.id) }
+                      .disabled(!model.canToggleExclusion)
+                    Divider()
                     Button("复制调色（⌘C）") { model.copyParameters() }.disabled(!model.canAdjustColors)
                     Button("粘贴调色（⌘V）") { model.applyParameters() }
                       .disabled(!model.canApply)
@@ -629,6 +634,7 @@ struct EditorView: View {
       ZStack {
         if let image = model.thumbnails[frame.id] {
           Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+            .saturation(frame.isExcluded ? 0 : 1).opacity(frame.isExcluded ? 0.3 : 1)
         } else {
           Image(systemName: frame.isMissing ? "exclamationmark.triangle" : "photo").foregroundStyle(
             InterfaceColors.tertiaryText)
@@ -638,6 +644,10 @@ struct EditorView: View {
             Text(String(format: "%02d", index + 1)).font(.system(size: 9, design: .monospaced))
               .foregroundStyle(.white).padding(3).background(.black.opacity(0.65))
             Spacer()
+            if frame.isExcluded {
+              Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white).padding(3).background(.black.opacity(0.65))
+            }
           }
           Spacer()
         }
@@ -648,7 +658,7 @@ struct EditorView: View {
       RoundedRectangle(cornerRadius: 5).stroke(
         active ? accent : selected ? accent.opacity(0.45) : Color.clear, lineWidth: active ? 2 : 1)
     ).cornerRadius(5).opacity(frame.isMissing ? 0.4 : 1).accessibilityElement(children: .ignore)
-      .accessibilityLabel("\(frame.filename)\(active ? "，当前照片":"")\(selected ? "，已选中":"")")
+      .accessibilityLabel("\(frame.filename)\(frame.isExcluded ? "，已排除" : "")\(active ? "，当前照片":"")\(selected ? "，已选中":"")")
       .accessibilityAddTraits(.isButton)
   }
 }

@@ -58,7 +58,7 @@ public struct ExportRequest: Sendable {
       else { throw PrintroomError.invalid("文件名前缀不能为空，也不能包含 /、: 或换行。") }
     }
     self.filenamePrefix = filenamePrefix
-    frames = try project.frames.enumerated().filter { targetIDs.contains($0.element.id) }.map {
+    frames = try project.frames.enumerated().filter { targetIDs.contains($0.element.id) && !$0.element.isExcluded }.map {
       try ExportFrameSnapshot(frame: $0.element, folder: folder, rollNumber: $0.offset + 1)
     }
     calibration = project.calibration

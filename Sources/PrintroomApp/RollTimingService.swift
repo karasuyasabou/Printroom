@@ -17,11 +17,11 @@ enum RollTimingService {
       // Use roll order, including a missing first frame's stored LUT selection.
       let lut = assets.lut(for: firstFrame.adjustments.cineonLogLUT)
       // Exclude physical roll ends before filtering missing files.
-      let analysisIDs = Set(project.frames.dropFirst().dropLast().filter { !$0.isMissing }.map(\.id))
+      let analysisIDs = Set(project.frames.dropFirst().dropLast().filter { !$0.isMissing && !$0.isExcluded }.map(\.id))
       guard !analysisIDs.isEmpty else {
-        throw PrintroomError.invalid("跳过首尾张后没有可分析的照片，请确保胶卷至少有三张且中间照片可用。")
+        throw PrintroomError.invalid("跳过首尾张后没有可分析的照片，请确保胶卷至少有三张且中间有未排除的可用照片。")
       }
-      let frames = project.frames.filter { !$0.isMissing && (autoExposure || analysisIDs.contains($0.id)) }
+      let frames = project.frames.filter { !$0.isMissing && !$0.isExcluded && (autoExposure || analysisIDs.contains($0.id)) }
       var samples: [RollTiming.Frame] = [], sources: [SourceStamp] = []
       for (i, frame) in frames.enumerated() {
         try Task.checkCancellation()

@@ -512,6 +512,21 @@ final class ExportColorTests: XCTestCase, @unchecked Sendable {
     }
   }
 
+  func testExcludedFramesSkipExportWithoutRenumbering() throws {
+    let folder = try temporary()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for name in ["a.tiff", "b.tiff", "c.tiff"] { try fixture(folder.appendingPathComponent(name)) }
+    var project = try ProjectStore.open(folder: folder)
+    project.frames[1].isExcluded = true
+    try FileManager.default.removeItem(at: folder.appendingPathComponent("b.tiff"))
+    let request = try ExportRequest(project: project, targetIDs: Set(project.frames.map(\.id)),
+      destinationDirectory: folder, filenamePrefix: "test")
+    XCTAssertEqual(request.frames.map(\.rollNumber), [1, 3])
+    let empty = try ExportRequest(project: project, targetIDs: [project.frames[1].id],
+      destinationDirectory: folder)
+    XCTAssertTrue(empty.frames.isEmpty)
+  }
+
   func testPrefixUsesOriginalRollNumbersAndZIP() async throws {
     let folder = try temporary()
     defer { try? FileManager.default.removeItem(at: folder) }

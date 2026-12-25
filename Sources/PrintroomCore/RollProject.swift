@@ -20,6 +20,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
   public var crop: FrameCrop?
   public var cropOrigin: CropOrigin?
   public var cropNeedsReview: Bool
+  public var isExcluded: Bool
   public var isMissing: Bool
   public var sourceSize: Int64
   /// Source modification time, in seconds since 1970. Used with size for cache invalidation.
@@ -32,7 +33,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     isMissing: Bool = false, sourceSize: Int64 = 0, sourceModified: Double = 0,
     orientation: FrameOrientation = .identity, crop: FrameCrop? = nil,
     rawProcessing: RAWProcessingIdentity? = nil,
-    cropOrigin: CropOrigin? = nil, cropNeedsReview: Bool = false
+    cropOrigin: CropOrigin? = nil, cropNeedsReview: Bool = false, isExcluded: Bool = false
   ) {
     self.id = id
     self.filename = filename
@@ -41,6 +42,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     self.crop = crop
     self.cropOrigin = cropOrigin
     self.cropNeedsReview = cropNeedsReview
+    self.isExcluded = isExcluded
     self.isMissing = isMissing
     self.sourceSize = sourceSize
     self.sourceModified = sourceModified
@@ -57,7 +59,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, filename, adjustments, orientation, crop, cropOrigin, cropNeedsReview, isMissing, sourceSize, sourceModified, rawProcessing
+    case id, filename, adjustments, orientation, crop, cropOrigin, cropNeedsReview, isExcluded, isMissing, sourceSize, sourceModified, rawProcessing
   }
 
   public init(from decoder: Decoder) throws {
@@ -65,6 +67,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     id = try values.decode(UUID.self, forKey: .id)
     filename = try values.decode(String.self, forKey: .filename)
     adjustments = try values.decode(FrameAdjustments.self, forKey: .adjustments)
+    isExcluded = try values.decodeIfPresent(Bool.self, forKey: .isExcluded) ?? false
     isMissing = try values.decode(Bool.self, forKey: .isMissing)
     sourceSize = try values.decode(Int64.self, forKey: .sourceSize)
     sourceModified = try values.decode(Double.self, forKey: .sourceModified)
@@ -105,6 +108,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     try values.encode(crop, forKey: .crop)
     try values.encodeIfPresent(cropOrigin, forKey: .cropOrigin)
     try values.encode(cropNeedsReview, forKey: .cropNeedsReview)
+    try values.encode(isExcluded, forKey: .isExcluded)
     try values.encode(isMissing, forKey: .isMissing)
     try values.encode(sourceSize, forKey: .sourceSize)
     try values.encode(sourceModified, forKey: .sourceModified)

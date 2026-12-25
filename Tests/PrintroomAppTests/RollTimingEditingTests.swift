@@ -34,6 +34,40 @@ struct RollTimingEditingTests {
     }
     return (model, folder)
   }
+  @Test func excludedFramesReceiveTimingWithoutExposureAnalysis() async throws {
+    let (model, folder) = try await fixture()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let id = try #require(model.project?.frames.first?.id)
+    model.toggleExclusion(for: id)
+    #expect(model.project?.frames.first?.isExcluded == true)
+    model.undo()
+    #expect(model.project?.frames.first?.isExcluded == false)
+    model.redo()
+    #expect(model.project?.frames.first?.isExcluded == true)
+    #expect(try ProjectStore.open(folder: folder).frames.first?.isExcluded == true)
+    var snapshot = try #require(model.project)
+    snapshot.frames[0].filename = "unreadable-excluded.tif"
+    for frame in snapshot.frames.dropFirst() {
+      let url = folder.appendingPathComponent(frame.filename)
+      try FileManager.default.removeItem(at: url)
+      try TIFFCodec.write(url: url, width: 32, height: 32,
+        profile: #require(model.assets).profile) {
+          [UInt16](repeating: 5500, count: $0.count * 32 * 3)
+        }
+    }
+    let result = try await RollTimingService.run(project: snapshot, folder: folder,
+      assets: #require(model.assets), autoExposure: true) { _ in }
+    #expect(result.masters[id] == nil)
+    #expect(result.sources.count == 2)
+    model.rollTimingRunner = { _, _, _, _, _ in result }
+    model.startRollTiming(autoExposure: true)
+    try await wait { !model.isAnalyzingRollTiming }
+    model.applyRollTiming(preserveEdited: false)
+    #expect(model.rollTimingError == nil)
+    #expect(model.project?.frames.first?.adjustments.timing == result.timing)
+    #expect(model.project?.frames.first?.isExcluded == true)
+  }
+
   @Test func perFrameExposurePersistsAndUndoesTogether() async throws {
     let (model, folder) = try await fixture()
     defer { try? FileManager.default.removeItem(at: folder) }

@@ -220,7 +220,7 @@ import UniformTypeIdentifiers
         if preserveEdited && (a.timing != TimingParameters() || a.contrast != ContrastParameters()) { continue }
         next.frames[index].adjustments.cineonLogLUT = lut
         var timing = result.timing
-        if rollTimingAutoExposure {
+        if rollTimingAutoExposure && !next.frames[index].isExcluded {
           guard let master = result.masters[next.frames[index].id], (0...512).contains(master) else {
             throw PrintroomError.invalid("自动曝光结果不完整，请重新分析。")
           }
@@ -250,12 +250,12 @@ import UniformTypeIdentifiers
     try await AutoCropService.run(inputs: inputs, targets: targets, aspectRatio: ratio, progress: progress)
   }
   var pendingAutoCropFrameIDs: Set<UUID> {
-    Set(project?.frames.filter { !$0.isMissing && $0.cropNeedsReview }.map(\.id) ?? [])
+    Set(project?.frames.filter { !$0.isMissing && !$0.isExcluded && $0.cropNeedsReview }.map(\.id) ?? [])
   }
   var cropReviewAvailable: Bool { cropReviewSession || !pendingAutoCropFrameIDs.isEmpty }
   var canStartAutoCrop: Bool {
     project != nil && !isAutoCropping && !isCropping && !isLoading && !isExporting
-      && project?.frames.contains(where: { !$0.isMissing }) == true
+      && project?.frames.contains(where: { !$0.isMissing && !$0.isExcluded }) == true
   }
   @Published var errorMessage: String?
   @Published var isLoading = false { didSet { schedulePreviewWarmup() } }
@@ -898,6 +898,41 @@ import UniformTypeIdentifiers
     refreshThumbnails(affectedIDs: [next.frames[index].id])
     scheduleSave(immediate: true)
   }
+  var canToggleExclusion: Bool {
+    project != nil && !isLoading && !isExporting && !isCropping
+      && !isAutoCropping && !showRollTimingDialog && !showRollTimingConfirmation
+  }
+
+  func exclusionTargets(for frameID: UUID? = nil) -> Set<UUID> {
+    if let frameID, !selection.selectedFrameIDs.contains(frameID) { return [frameID] }
+    return selection.selectedFrameIDs
+  }
+
+  func exclusionActionTitle(for frameID: UUID? = nil) -> String {
+    let targets = exclusionTargets(for: frameID)
+    let frames = project?.frames.filter { targets.contains($0.id) } ?? []
+    return !frames.isEmpty && frames.allSatisfy(\.isExcluded) ? "取消排除" : "排除照片"
+  }
+
+  func toggleExclusion(for frameID: UUID? = nil) {
+    guard canToggleExclusion else { return }
+    stopTimingKey()
+    endAdjustment()
+    guard let old = project else { return }
+    let targets = exclusionTargets(for: frameID)
+    let frames = old.frames.filter { targets.contains($0.id) }
+    guard !frames.isEmpty else { return }
+    let excluded = !frames.allSatisfy(\.isExcluded)
+    var next = old
+    for index in next.frames.indices where targets.contains(next.frames[index].id) {
+      next.frames[index].isExcluded = excluded
+    }
+    registerUndo(old: old, name: excluded ? "排除照片" : "取消排除")
+    project = next
+    dirty = true
+    scheduleSave(immediate: true)
+  }
+
   var canChangeSelectedOrientations: Bool {
     project != nil && !selection.selectedFrameIDs.isEmpty && !isCropping && !isLoading
   }
@@ -962,7 +997,7 @@ import UniformTypeIdentifiers
     }
     stopTimingKey()
     endAdjustment()
-    let frames = old.frames.filter { !$0.isMissing }
+    let frames = old.frames.filter { !$0.isMissing && !$0.isExcluded }
     let targets = Set(frames.filter {
       !preserveExisting || ($0.crop == nil && $0.cropOrigin == nil)
     }.map(\.id))
@@ -1035,7 +1070,7 @@ import UniformTypeIdentifiers
     autoCropProgressText = text
   }
   func reviewAutoCrops() {
-    guard !isAutoCropping, let frames = project?.frames.filter({ !$0.isMissing }), !frames.isEmpty else { return }
+    guard !isAutoCropping, let frames = project?.frames.filter({ !$0.isMissing && !$0.isExcluded }), !frames.isEmpty else { return }
     let target = frames.first(where: { $0.cropNeedsReview })
       ?? frames.first(where: { $0.cropOrigin == .automatic }) ?? frames.first!
     guard saveCropBeforeSwitching() else { return }
@@ -1051,7 +1086,7 @@ import UniformTypeIdentifiers
     loadActive(preservingCropMode: true)
   }
   func performCropPrimaryAction() {
-    if cropReviewAvailable && !pendingAutoCropFrameIDs.isEmpty {
+    if activeFrame?.isExcluded != true && cropReviewAvailable && !pendingAutoCropFrameIDs.isEmpty {
       confirmCropAndAdvance()
     } else {
       commitCrop()
@@ -1060,10 +1095,10 @@ import UniformTypeIdentifiers
 
   func confirmCropAndAdvance() {
     guard canEditCrop, let id = selection.activeFrameID,
-      let frames = project?.frames.filter({ !$0.isMissing }),
+      let frames = project?.frames.filter({ !$0.isMissing && !$0.isExcluded }),
       let index = frames.firstIndex(where: { $0.id == id }),
       saveCropBeforeSwitching(confirm: true) else { return }
-    let remaining = project?.frames.filter { !$0.isMissing && (!reviewOnlyPendingCrops || $0.cropNeedsReview) } ?? []
+    let remaining = project?.frames.filter { !$0.isMissing && !$0.isExcluded && (!reviewOnlyPendingCrops || $0.cropNeedsReview) } ?? []
     let after = Set(frames.dropFirst(index + 1).map(\.id))
     if let next = remaining.first(where: { after.contains($0.id) }) {
       select(next.id)
@@ -1763,6 +1798,7 @@ import UniformTypeIdentifiers
     guard next.id == backup.id else { throw PrintroomError.invalid("设置副本属于另一卷底片") }
     for i in next.frames.indices {
       if let source = backup.frames.first(where: { $0.id == next.frames[i].id }) {
+        next.frames[i].isExcluded = source.isExcluded
         next.frames[i].adjustments = source.adjustments
         next.frames[i].orientation = source.orientation
         next.frames[i].crop = source.crop
@@ -1862,6 +1898,10 @@ import UniformTypeIdentifiers
   }
   private func showExportPanel(project: RollProject, targets: Set<UUID>) {
     guard !showExportDialog else { return }
+    guard project.frames.contains(where: { targets.contains($0.id) && !$0.isExcluded }) else {
+      errorMessage = "所选照片均已排除，没有可导出的照片。"
+      return
+    }
     let options = ExportOptionsView(settings: project.exportSettings, filenamePrefix: rollName)
     guard let window = NSApp.keyWindow ?? NSApp.mainWindow, window.attachedSheet == nil else { return }
     let dialog = ExportDialogController(options: options, start: { [weak self] in
@@ -1893,7 +1933,7 @@ import UniformTypeIdentifiers
       let generation = exportGeneration
       isExporting = true
       exportProgress = 0
-      exportDetail = "准备导出 \(targetIDs.count) 张"
+      exportDetail = "准备导出 \(request.frames.count) 张"
       exportSummary = nil
       exportDialog?.showProgress(fraction: 0, detail: exportDetail)
       exportTask = Task {

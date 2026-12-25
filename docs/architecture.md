@@ -84,3 +84,7 @@ RAW导出直接读取当前原片，不比较项目保存的RAW处理身份、�
 ## 发布版本检查
 
 AppUpdateChecker由应用持有，独立于EditorModel和胶卷项目；首次主窗口任务发起一次异步GitHub Releases latest请求，防止窗口重建或重复任务重复检查。使用无持久缓存的URLSession、8秒请求／10秒资源超时，不携带登录凭据或照片／项目信息。三段数字版本比较，排除草稿／预发布和无法解析的标签；失败静默结束。版本来自CFBundleShortVersionString，缺失时不查询。下载入口固定指向本仓库HTTPS latest Release页面。
+
+## 照片排除
+
+帧级 `isExcluded` 持久化排除标记，缺失字段默认 false，schema 保持 9；标记纳入整组撤销和设置副本恢复。排除不改变帧顺序、编号或图像参数。

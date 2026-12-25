@@ -4,6 +4,16 @@ import XCTest
 @testable import PrintroomCore
 
 final class RollProjectTests: XCTestCase {
+  func testExclusionPersistsAndLegacyDefaultsToIncluded() throws {
+    let frame = FrameRecord(filename: "excluded.tif", isExcluded: true)
+    let data = try JSONEncoder().encode(frame)
+    XCTAssertTrue(try JSONDecoder().decode(FrameRecord.self, from: data).isExcluded)
+    var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    legacy.removeValue(forKey: "isExcluded")
+    XCTAssertFalse(try JSONDecoder().decode(FrameRecord.self,
+      from: JSONSerialization.data(withJSONObject: legacy)).isExcluded)
+  }
+
   func testRollNameAndExportPreferencesSurviveSchemaSevenMigration() throws {
     var project = RollProject()
     project.name = "京都 · 250D"
