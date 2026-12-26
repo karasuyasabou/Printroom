@@ -31,6 +31,7 @@ public struct WinCropDTO: Codable, Sendable {
 public struct WinHistogramDTO: Codable, Sendable {
   public let stage: Int
   public let sampleCount: Int
+  public let domainMax: Float
   public let binsR: [UInt64]
   public let binsG: [UInt64]
   public let binsB: [UInt64]
@@ -40,6 +41,7 @@ public struct WinFrameDTO: Codable, Sendable {
   public let id: String
   public let filename: String
   public let isMissing: Bool
+  public let isExcluded: Bool
   public let needsReview: Bool
   public let thumbnailRevision: UInt64
 }
@@ -72,6 +74,10 @@ public struct WinUIStateSnapshot: Codable, Sendable {
   public var importFailure: String?
   public var hasProject: Bool
   public var projectID: String?
+  public var filmType: String
+  public var hasCalibrationOrEdits: Bool
+  public var hasReversalBorder: Bool
+  public var hasReversalRollNeutral: Bool
   public var rollName: String
   public var folderPath: String?
   public var needsInitialRollNaming: Bool
@@ -91,6 +97,25 @@ public struct WinUIStateSnapshot: Codable, Sendable {
   public var showRollTimingDialog: Bool
   public var rollTimingProgress: String
   public var rollTimingError: String?
+  public var showMissingReversalCropDialog: Bool
+  public var showMissingReversalCalibrationDialog: Bool
+  public var showReversalAutoWhiteConfirmation: Bool
+  public var showReversalAutoWhiteDialog: Bool
+  public var isAnalyzingReversalAutoWhite: Bool
+  public var reversalAutoWhiteProgress: String
+  public var reversalAutoWhiteError: String?
+  public var showReversalAutoExposureConfirmation: Bool
+  public var showReversalAutoExposureDialog: Bool
+  public var isAnalyzingReversalAutoExposure: Bool
+  public var reversalAutoExposureProgress: String
+  public var reversalAutoExposureError: String?
+  public var uncroppedReversalFrameCount: Int
+  public var hasAllReversalFramesCropped: Bool
+  public var canOpenReversalAutoWhite: Bool
+  public var canStartReversalAutoWhite: Bool
+  public var canOpenReversalAutoExposure: Bool
+  public var canStartReversalAutoExposure: Bool
+  public var canToggleExclusion: Bool
   public var isExporting: Bool
   public var exportProgress: Double
   public var exportDetail: String
@@ -115,6 +140,8 @@ public struct WinUIStateSnapshot: Codable, Sendable {
   public var canStartRollTiming: Bool
   public var canOpenRollTiming: Bool
   public var sampling: Bool
+  public var whitePointSampling: Bool
+  public var canSampleWhitePoint: Bool
   public var neutralPicking: Bool
   public var isNeutralSampling: Bool
   public var stage: Int
@@ -166,6 +193,15 @@ public struct WinUIStateSnapshot: Codable, Sendable {
   public var contrastGreen: Float
   public var contrastBlue: Float
   public var cineonLogLUT: String
+  public var reversalSimpleExposure: Double
+  public var reversalSimpleTemperature: Double
+  public var reversalSimpleTint: Double
+  public var reversalExposure: Float
+  public var reversalRed: Float
+  public var reversalGreen: Float
+  public var reversalBlue: Float
+  public var reversalContrast: Float
+  public var reversalGammaView: Float
   public var copiedSourceName: String?
   public var frames: [WinFrameDTO]
   public var exportSettings: WinExportSettingsDTO
@@ -234,6 +270,7 @@ public struct WinCommand: Decodable, Sendable {
   public var overwriteExisting: Bool?
   public var limitGB: Double?
   public var retentionDays: Int?
+  public var filmType: String?
 }
 
 // MARK: - Controller
@@ -254,7 +291,9 @@ public final class WinEditorController: @unchecked Sendable {
   private struct PreviewContext: Equatable {
     let source: UUID
     let frameID: UUID
+    let filmType: FilmType
     let calibration: FilmCalibration
+    let reversalCalibration: ReversalCalibration
     let stage: PipelineStage
     let histogramStage: PipelineStage
     let orientation: FrameOrientation
@@ -270,6 +309,7 @@ public final class WinEditorController: @unchecked Sendable {
     let assets: WinAppAssets
     let context: PreviewContext
     let adjustments: FrameAdjustments
+    let reversalAdjustments: ReversalFrameAdjustments
     let revision: Int
   }
 
@@ -321,6 +361,7 @@ public final class WinEditorController: @unchecked Sendable {
   private var histogramStage: PipelineStage = .final
   private var stage: PipelineStage = .final
   private var sampling = false
+  private var whitePointSampling = false
   private var cropPreviewEnabled = true
   private var isCropping = false
   private var cropRatioLocked = true
@@ -370,6 +411,7 @@ public final class WinEditorController: @unchecked Sendable {
   private var sampleTask: Task<Void, Never>?
   private var sampleRevision = 0
   private var pendingMatrixCalibration: FilmCalibration?
+  private var pendingReversalMatrixCalibration: ReversalCalibration?
   private var neutralPicking = false
   private var isNeutralSampling = false
   private var neutralTask: Task<Void, Never>?
@@ -387,6 +429,28 @@ public final class WinEditorController: @unchecked Sendable {
   private var rollTimingSnapshot: RollProject?
   private var rollTimingResult: WinRollTimingResult?
   private var rollTimingAutoExposure = false
+
+  private var showMissingReversalCropDialog = false
+  private var showMissingReversalCalibrationDialog = false
+  private var showReversalAutoWhiteConfirmation = false
+  private var showReversalAutoWhiteDialog = false
+  private var isAnalyzingReversalAutoWhite = false
+  private var reversalAutoWhiteProgress = ""
+  private var reversalAutoWhiteError: String?
+  private var reversalAutoWhiteTask: Task<Void, Never>?
+  private var reversalAutoWhiteGeneration = UUID()
+  private var reversalAutoWhiteSnapshot: RollProject?
+  private var reversalAutoWhiteResult: WinReversalAutoWhiteResult?
+
+  private var showReversalAutoExposureConfirmation = false
+  private var showReversalAutoExposureDialog = false
+  private var isAnalyzingReversalAutoExposure = false
+  private var reversalAutoExposureProgress = ""
+  private var reversalAutoExposureError: String?
+  private var reversalAutoExposureTask: Task<Void, Never>?
+  private var reversalAutoExposureGeneration = UUID()
+  private var reversalAutoExposureSnapshot: RollProject?
+  private var reversalAutoExposureResult: WinReversalAutoExposureResult?
 
   private var isAutoCropping = false
   private var autoCropProgressText = ""
@@ -445,6 +509,8 @@ public final class WinEditorController: @unchecked Sendable {
     previewWarmupTask?.cancel()
     proxyPreparationTask?.cancel()
     rollTimingTask?.cancel()
+    reversalAutoWhiteTask?.cancel()
+    reversalAutoExposureTask?.cancel()
     autoCropTask?.cancel()
     cmosCalibTask?.cancel()
     exportTask?.cancel()
@@ -672,6 +738,7 @@ public final class WinEditorController: @unchecked Sendable {
     case "renameRoll":
       let targetPath = cmd.path
       let rawText = cmd.name ?? ""
+      let requestedFilmType = cmd.filmType.flatMap { FilmType(rawValue: $0) }
       let errMsg: String? = lock.withLock {
         guard let target = targetPath.map({ URL(fileURLWithPath: $0, isDirectory: true) }) ?? folder else {
           return "没有可命名的胶卷"
@@ -687,12 +754,30 @@ public final class WinEditorController: @unchecked Sendable {
           if flushSaveLocked() {
             recentRolls.updateName(folder: target, name: newName)
           }
+          if let requestedFilmType, requestedFilmType != filmTypeLocked {
+            commitSwitchFilmTypeLocked(to: requestedFilmType)
+          }
           bumpLocked()
           return saveFailure ? errorMessage : nil
         } else {
           do {
             var updated = try ProjectStore.open(folder: target)
             updated.name = newName
+            if let requestedFilmType, updated.filmType != requestedFilmType {
+              let cmos = updated.filmType == .reversal
+                ? updated.reversalCalibration.cmosMatrix : updated.calibration.cmosMatrix
+              updated.filmType = requestedFilmType
+              var negCal = FilmCalibration(); negCal.cmosMatrix = cmos; negCal.sampledCMOSMatrix = cmos
+              negCal.matrix = .ledLightSource; negCal.sampledDensityMatrix = .ledLightSource
+              updated.calibration = negCal
+              var revCal = ReversalCalibration(); revCal.cmosMatrix = cmos; revCal.sampledCMOSMatrix = cmos
+              updated.reversalCalibration = revCal
+              updated.sprocketWhitening = .init()
+              for idx in updated.frames.indices {
+                updated.frames[idx].adjustments = .init()
+                updated.frames[idx].reversalAdjustments = .init()
+              }
+            }
             _ = try ProjectStore.save(updated, folder: target)
             recentRolls.updateName(folder: target, name: newName)
             bumpLocked()
@@ -705,6 +790,24 @@ public final class WinEditorController: @unchecked Sendable {
         }
       }
       return errMsg == nil ? encodeReply(ok: true) : encodeReply(ok: false, error: errMsg)
+
+    case "setFilmType":
+      guard let raw = cmd.stringValue ?? cmd.filmType, let newType = FilmType(rawValue: raw) else {
+        return encodeReply(ok: false, error: "无效胶片类型")
+      }
+      lock.withLock {
+        commitSwitchFilmTypeLocked(to: newType)
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "toggleExclusion":
+      let targetUUID = cmd.frameID.flatMap { UUID(uuidString: $0) }
+      lock.withLock {
+        toggleExclusionLocked(for: targetUUID)
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
 
     case "selectFrame":
       guard let idStr = cmd.frameID, let uuid = UUID(uuidString: idStr) else {
@@ -803,6 +906,152 @@ public final class WinEditorController: @unchecked Sendable {
       }
       lock.withLock {
         sampleDisplayedBaseLocked(PixelRect(x: x, y: y, width: w, height: h))
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "setWhitePointSampling":
+      if let v = cmd.boolValue {
+        lock.withLock {
+          setWhitePointSamplingLocked(v)
+          bumpLocked()
+        }
+      }
+      return encodeReply(ok: true)
+
+    case "sampleDisplayedWhitePoint":
+      guard let x = cmd.x, let y = cmd.y, let w = cmd.width, let h = cmd.height else {
+        return encodeReply(ok: false, error: "选区参数缺失")
+      }
+      lock.withLock {
+        sampleDisplayedWhitePointLocked(PixelRect(x: x, y: y, width: w, height: h))
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "setReversalSimpleTiming":
+      guard let axisStr = cmd.axis, let val = cmd.doubleValue,
+            let axis = parseReversalSimpleAxis(axisStr) else {
+        return encodeReply(ok: false, error: "无效反转片简易调色参数")
+      }
+      lock.withLock {
+        editReversalLocked { $0 = axis.setting(val, in: $0) }
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "setReversalTiming":
+      guard let ch = cmd.channel, let val = cmd.doubleValue, val.isFinite else {
+        return encodeReply(ok: false, error: "无效反转片调色参数")
+      }
+      lock.withLock {
+        editReversalLocked { a in
+          switch ch {
+          case "exposure":
+            a.exposure = Float(min(Double(ReversalFrameAdjustments.exposureRange.upperBound),
+              max(Double(ReversalFrameAdjustments.exposureRange.lowerBound), val)))
+          case "red":
+            a.red = Float(min(Double(ReversalFrameAdjustments.timingRange.upperBound),
+              max(Double(ReversalFrameAdjustments.timingRange.lowerBound), val)))
+          case "green":
+            a.green = Float(min(Double(ReversalFrameAdjustments.timingRange.upperBound),
+              max(Double(ReversalFrameAdjustments.timingRange.lowerBound), val)))
+          case "blue":
+            a.blue = Float(min(Double(ReversalFrameAdjustments.timingRange.upperBound),
+              max(Double(ReversalFrameAdjustments.timingRange.lowerBound), val)))
+          default: break
+          }
+        }
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "setReversalContrast":
+      guard let val = cmd.doubleValue, val.isFinite else {
+        return encodeReply(ok: false, error: "无效反转片反差参数")
+      }
+      let clamped = Float(min(Double(ReversalFrameAdjustments.contrastRange.upperBound),
+        max(Double(ReversalFrameAdjustments.contrastRange.lowerBound), val)))
+      lock.withLock {
+        editReversalLocked { $0.contrast = clamped }
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "setReversalGammaView":
+      guard let val = cmd.doubleValue, val.isFinite else {
+        return encodeReply(ok: false, error: "无效反转片 Gamma 参数")
+      }
+      let clamped = Float(min(Double(ReversalCalibration.gammaViewRange.upperBound),
+        max(Double(ReversalCalibration.gammaViewRange.lowerBound), val)))
+      lock.withLock {
+        setReversalGammaViewLocked(clamped)
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "requestReversalAutoWhite":
+      lock.withLock {
+        requestReversalAutoWhiteLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "startReversalAutoWhite":
+      lock.withLock {
+        showReversalAutoWhiteConfirmation = false
+        startReversalAutoWhiteLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "applyReversalAutoWhite":
+      lock.withLock {
+        applyReversalAutoWhiteLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "cancelReversalAutoWhite":
+      lock.withLock {
+        cancelReversalAutoWhiteLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "requestReversalAutoExposure":
+      lock.withLock {
+        requestReversalAutoExposureLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "startReversalAutoExposure":
+      lock.withLock {
+        showReversalAutoExposureConfirmation = false
+        startReversalAutoExposureLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "applyReversalAutoExposure":
+      lock.withLock {
+        applyReversalAutoExposureLocked(preserveEdited: cmd.preserveEdited ?? false)
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "cancelReversalAutoExposure":
+      lock.withLock {
+        cancelReversalAutoExposureLocked()
+        bumpLocked()
+      }
+      return encodeReply(ok: true)
+
+    case "dismissReversalMissingDialogs":
+      lock.withLock {
+        showMissingReversalCropDialog = false
+        showMissingReversalCalibrationDialog = false
         bumpLocked()
       }
       return encodeReply(ok: true)
@@ -952,7 +1201,11 @@ public final class WinEditorController: @unchecked Sendable {
 
     case "resetAdjustments":
       lock.withLock {
-        editLocked { $0 = .init() }
+        if isReversalLocked {
+          editReversalLocked { $0 = .init() }
+        } else {
+          editLocked { $0 = .init() }
+        }
         bumpLocked()
       }
       return encodeReply(ok: true)
@@ -1417,6 +1670,15 @@ public final class WinEditorController: @unchecked Sendable {
     }
   }
 
+  private func parseReversalSimpleAxis(_ raw: String) -> ReversalSimpleAxis? {
+    switch raw {
+    case "exposure": return .exposure
+    case "temperature": return .temperature
+    case "tint": return .tint
+    default: return nil
+    }
+  }
+
   private func parseOrientationOp(_ raw: String?) -> OrientationOperation? {
     switch raw {
     case "rotateCounterclockwise": return .rotateCounterclockwise
@@ -1428,10 +1690,27 @@ public final class WinEditorController: @unchecked Sendable {
   }
 
   // MARK: - Core Controller Methods (called under `lock`)
+  private var filmTypeLocked: FilmType { project?.filmType ?? .negative }
+  private var isReversalLocked: Bool { filmTypeLocked == .reversal }
+  private var reversalCalibrationLocked: ReversalCalibration { project?.reversalCalibration ?? .init() }
+  private var reversalAdjustmentsLocked: ReversalFrameAdjustments { activeFrameLocked?.reversalAdjustments ?? .init() }
+  private var hasReversalBorderLocked: Bool { reversalCalibrationLocked.hasBorder }
+  private var hasReversalRollNeutralLocked: Bool { reversalCalibrationLocked.hasRollNeutral }
   private var activeFrameLocked: FrameRecord? {
     project?.frames.first { $0.id == selection.activeFrameID }
   }
-  private var hasFilmBaseLocked: Bool { project?.calibration.isCalibrated == true }
+  private var hasFilmBaseLocked: Bool {
+    isReversalLocked
+      ? (project?.reversalCalibration.isCalibrated == true)
+      : (project?.calibration.isCalibrated == true)
+  }
+  private var hasCalibrationOrEditsLocked: Bool {
+    guard let p = project else { return false }
+    if p.calibration.isCalibrated || p.reversalCalibration.hasBorder || p.reversalCalibration.hasRollNeutral {
+      return true
+    }
+    return p.frames.contains { $0.adjustments != .init() || $0.reversalAdjustments != .init() }
+  }
   private var hasImageLocked: Bool {
     previewBitmap != nil && activeFrameLocked != nil && !isPreviewPlaceholder && !isLoading && cropPreviewTransition == nil
   }
@@ -1440,9 +1719,49 @@ public final class WinEditorController: @unchecked Sendable {
   }
   private var canAdjustColorsLocked: Bool { hasFilmBaseLocked && activeFrameLocked != nil }
   private var canPickNeutralLocked: Bool {
-    hasFilmBaseLocked && hasImageLocked && !isCropping && !sampling && !isNeutralSampling && !isRendering
+    hasFilmBaseLocked && hasImageLocked && !isCropping && !sampling && !isNeutralSampling
+      && !whitePointSampling && !isAnalyzingReversalAutoWhite && !isAnalyzingReversalAutoExposure && !isRendering
   }
-  private var canApplyLocked: Bool { hasFilmBaseLocked && snapshot != nil && !selection.selectedFrameIDs.isEmpty }
+  private var canSampleWhitePointLocked: Bool {
+    isReversalLocked && hasImageLocked && !isCropping && !isNeutralSampling
+      && !isAnalyzingReversalAutoWhite && !isAnalyzingReversalAutoExposure && !isRendering
+  }
+  private var canApplyLocked: Bool {
+    hasFilmBaseLocked && snapshot != nil && snapshot?.filmType == filmTypeLocked && !selection.selectedFrameIDs.isEmpty
+  }
+  private var uncroppedReversalFrameCountLocked: Int {
+    project?.frames.filter { !$0.isMissing && !$0.isExcluded && $0.crop == nil }.count ?? 0
+  }
+  private var hasAllReversalFramesCroppedLocked: Bool {
+    guard let p = project else { return false }
+    let available = p.frames.filter { !$0.isMissing && !$0.isExcluded }
+    return !available.isEmpty && available.allSatisfy { $0.crop != nil }
+  }
+  private var canOpenReversalAutoWhiteLocked: Bool {
+    guard let p = project, isReversalLocked else { return false }
+    return p.frames.contains { !$0.isMissing && !$0.isExcluded }
+      && !isCropping && !isLoading && !isAutoCropping && !isExporting
+      && !showRollTimingDialog && !showMissingFilmBaseDialog && !showRollTimingConfirmation
+      && !showMissingReversalCropDialog && !showMissingReversalCalibrationDialog
+      && !showReversalAutoWhiteConfirmation && !showReversalAutoWhiteDialog
+      && !showReversalAutoExposureConfirmation && !showReversalAutoExposureDialog
+      && !isNeutralSampling && !sampling && !whitePointSampling
+      && pendingReversalMatrixCalibration == nil
+  }
+  private var canStartReversalAutoWhiteLocked: Bool {
+    canOpenReversalAutoWhiteLocked && hasAllReversalFramesCroppedLocked && hasReversalBorderLocked
+  }
+  private var canOpenReversalAutoExposureLocked: Bool {
+    canOpenReversalAutoWhiteLocked
+  }
+  private var canStartReversalAutoExposureLocked: Bool {
+    canOpenReversalAutoExposureLocked && hasAllReversalFramesCroppedLocked && hasFilmBaseLocked
+  }
+  private var canToggleExclusionLocked: Bool {
+    project != nil && !isLoading && !isExporting && !isCropping
+      && !isAutoCropping && !showRollTimingDialog && !showRollTimingConfirmation
+      && !isAnalyzingReversalAutoWhite && !isAnalyzingReversalAutoExposure
+  }
   private var orientationLocked: FrameOrientation { activeFrameLocked?.orientation ?? .identity }
   private var displayedCropLocked: FrameCrop? { isCropping || sampling || !cropPreviewEnabled ? nil : activeFrameLocked?.crop }
   private var displayGeometryLocked: CropGeometry? {
@@ -1459,15 +1778,15 @@ public final class WinEditorController: @unchecked Sendable {
   private var displayedCropDraftLocked: FrameCrop? { cropDraftGeometryLocked?.displayCrop }
   private var exportSettingsLocked: ProjectExportSettings { project?.exportSettings ?? .init() }
   private var pendingAutoCropFrameIDsLocked: Set<UUID> {
-    Set(project?.frames.filter { !$0.isMissing && $0.cropNeedsReview }.map(\.id) ?? [])
+    Set(project?.frames.filter { !$0.isMissing && !$0.isExcluded && $0.cropNeedsReview }.map(\.id) ?? [])
   }
   private var cropReviewAvailableLocked: Bool { cropReviewSession || !pendingAutoCropFrameIDsLocked.isEmpty }
   private var canStartAutoCropLocked: Bool {
     project != nil && !isAutoCropping && !isCropping && !isLoading && !isExporting
-      && project?.frames.contains(where: { !$0.isMissing }) == true
+      && project?.frames.contains(where: { !$0.isMissing && !$0.isExcluded }) == true
   }
   private var canOpenRollTimingLocked: Bool {
-    guard let p = project else { return false }
+    guard let p = project, !isReversalLocked else { return false }
     return p.frames.contains { !$0.isMissing }
       && !isCropping && !isLoading && !isAutoCropping && !isExporting
       && !showRollTimingDialog && !showMissingFilmBaseDialog && !showRollTimingConfirmation
@@ -1481,13 +1800,13 @@ public final class WinEditorController: @unchecked Sendable {
   }
   private var sprocketWhiteningLocked: SprocketWhiteningSettings { project?.sprocketWhitening ?? .init() }
   private var canAdjustSprocketWhiteningLocked: Bool {
-    guard let project else { return false }
+    guard let project, !isReversalLocked else { return false }
     return project.calibration.isCalibrated
       && project.frames.contains { !$0.isMissing && $0.crop != nil }
       && !isLoading && !isCropping && !isAutoCropping && !isExporting && !sampling
   }
   private var effectiveSprocketWhiteningLocked: SprocketWhiteningSettings {
-    guard hasFilmBaseLocked, !sampling, !isCropping else { return .init() }
+    guard !isReversalLocked, hasFilmBaseLocked, !sampling, !isCropping else { return .init() }
     return sprocketWhiteningLocked
   }
 
@@ -1504,7 +1823,12 @@ public final class WinEditorController: @unchecked Sendable {
     sampling = newValue
     if !sampling { continueRollTimingAfterFilmBase = false }
     schedulePreviewWarmupLocked()
-    if sampling { cancelNeutralPickerLocked() }
+    if sampling {
+      cancelNeutralPickerLocked()
+      cancelReversalAutoWhiteLocked()
+      cancelReversalAutoExposureLocked()
+      if whitePointSampling { whitePointSampling = false }
+    }
     let changesGeometry = activeFrameLocked?.crop != nil || isCropping
     if sampling { isCropping = false; cropDraft = nil }
     guard changesGeometry else { return }
@@ -1512,6 +1836,21 @@ public final class WinEditorController: @unchecked Sendable {
     cropPreviewTransition = nil
     cropViewportToken += 1
     renderLocked()
+  }
+
+  private func setWhitePointSamplingLocked(_ newValue: Bool) {
+    guard whitePointSampling != newValue else { return }
+    if newValue {
+      guard canSampleWhitePointLocked else { return }
+      cancelNeutralPickerLocked()
+      cancelReversalAutoWhiteLocked()
+      cancelReversalAutoExposureLocked()
+      if sampling { setSamplingLocked(false) }
+      isCropping = false
+      cropDraft = nil
+    }
+    whitePointSampling = newValue
+    schedulePreviewWarmupLocked()
   }
 
   private func openLocked(_ url: URL, discardUnsaved: Bool = false, replacingRecent: String? = nil) {
@@ -1527,6 +1866,8 @@ public final class WinEditorController: @unchecked Sendable {
       return
     }
     cancelRollTimingLocked()
+    cancelReversalAutoWhiteLocked()
+    cancelReversalAutoExposureLocked()
     cancelAutoCropLocked()
     resetAutoCropReviewLocked()
     cancelGeometryPreparationLocked()
@@ -1609,6 +1950,8 @@ public final class WinEditorController: @unchecked Sendable {
   private func resetEditorLocked() {
     cancelPreviewWarmupLocked()
     cancelRollTimingLocked()
+    cancelReversalAutoWhiteLocked()
+    cancelReversalAutoExposureLocked()
     cancelAutoCropLocked()
     resetAutoCropReviewLocked()
     cancelGeometryPreparationLocked()
@@ -1748,6 +2091,7 @@ public final class WinEditorController: @unchecked Sendable {
     }
     cancelSamplingLocked()
     cancelNeutralPickerLocked()
+    cancelReversalAutoExposureLocked()
     isRendering = false
     loadTask?.cancel()
     cancelPreviewWorkerLocked()
@@ -1843,8 +2187,13 @@ public final class WinEditorController: @unchecked Sendable {
   private func presentationKeyLocked(stage overrideStage: PipelineStage? = nil) -> WinPreviewPresentationKey? {
     guard let source = previewSourceStamp, let frame = activeFrameLocked, let project else { return nil }
     return WinPreviewPresentationKey(
-      source: source, frameID: frame.id, calibration: project.calibration,
-      adjustments: frame.adjustments, orientation: frame.orientation, crop: displayedCropLocked,
+      source: source, frameID: frame.id,
+      filmType: project.filmType,
+      calibration: project.calibration,
+      reversalCalibration: project.reversalCalibration,
+      adjustments: frame.adjustments,
+      reversalAdjustments: frame.reversalAdjustments,
+      orientation: frame.orientation, crop: displayedCropLocked,
       stage: overrideStage ?? self.stage, sprocketWhitening: effectiveSprocketWhiteningLocked,
       protectedCrop: sampling ? nil : frame.crop)
   }
@@ -1880,7 +2229,10 @@ public final class WinEditorController: @unchecked Sendable {
     guard let input = previewInput, let project, let frame = activeFrameLocked, let assets else { return }
     let context = PreviewContext(
       source: previewInputIdentity, frameID: frame.id,
-      calibration: project.calibration, stage: stage, histogramStage: histogramStage,
+      filmType: project.filmType,
+      calibration: project.calibration,
+      reversalCalibration: project.reversalCalibration,
+      stage: stage, histogramStage: histogramStage,
       orientation: frame.orientation, crop: displayedCropLocked,
       histogramCrop: sampling ? nil : frame.crop,
       sprocketWhitening: effectiveSprocketWhiteningLocked,
@@ -1893,7 +2245,7 @@ public final class WinEditorController: @unchecked Sendable {
     }
     pendingPreview = PreviewRequest(
       input: input, assets: assets, context: context,
-      adjustments: frame.adjustments, revision: renderRevision)
+      adjustments: frame.adjustments, reversalAdjustments: frame.reversalAdjustments, revision: renderRevision)
     isRendering = true
     guard renderTask == nil else { return }
     let generation = renderGeneration
@@ -1910,13 +2262,16 @@ public final class WinEditorController: @unchecked Sendable {
         guard let request else { break }
         do {
           let croppingNow = self.lock.withLock { self.isCropping }
+          let isCalibrated = request.context.filmType == .reversal
+            ? request.context.reversalCalibration.isCalibrated
+            : request.context.calibration.isCalibrated
           let result = try await renderer.render(
             request.input,
             calibration: request.context.calibration,
             adjustments: request.adjustments,
             assets: request.assets,
             stage: request.context.stage,
-            original: !request.context.calibration.isCalibrated,
+            original: !isCalibrated,
             orientation: request.context.orientation,
             inputIdentity: request.context.source,
             crop: request.context.crop,
@@ -1926,7 +2281,10 @@ public final class WinEditorController: @unchecked Sendable {
             histogramStage: request.context.histogramStage,
             histogramCrop: request.context.histogramCrop,
             sprocketWhitening: request.context.sprocketWhitening,
-            protectedCrop: request.context.histogramCrop)
+            protectedCrop: request.context.histogramCrop,
+            filmType: request.context.filmType,
+            reversalCalibration: request.context.reversalCalibration,
+            reversalAdjustments: request.reversalAdjustments)
           try Task.checkCancellation()
           var shouldWarm = false
           self.lock.withLock {
@@ -1943,7 +2301,11 @@ public final class WinEditorController: @unchecked Sendable {
             if let source = self.previewSourceStamp {
               let key = WinPreviewPresentationKey(
                 source: source, frameID: request.context.frameID,
-                calibration: request.context.calibration, adjustments: request.adjustments,
+                filmType: request.context.filmType,
+                calibration: request.context.calibration,
+                reversalCalibration: request.context.reversalCalibration,
+                adjustments: request.adjustments,
+                reversalAdjustments: request.reversalAdjustments,
                 orientation: request.context.orientation, crop: request.context.crop,
                 stage: request.context.stage,
                 sprocketWhitening: request.context.sprocketWhitening,
@@ -1989,8 +2351,10 @@ public final class WinEditorController: @unchecked Sendable {
   private var canWarmPreviewsLocked: Bool {
     project != nil && folder != nil && hasImageLocked && assets != nil
       && !isImporting && !isLoading && !isRendering && !isExporting && !isCropping
-      && !sampling && !neutralPicking && !isNeutralSampling && !isAutoCropping
+      && !sampling && !neutralPicking && !isNeutralSampling && !whitePointSampling
+      && !isAnalyzingReversalAutoWhite && !isAnalyzingReversalAutoExposure && !isAutoCropping
       && !isAnalyzingRollTiming && !isPreparingGeometry && pendingMatrixCalibration == nil
+      && pendingReversalMatrixCalibration == nil
       && gestureBefore == nil && !thumbnailCoordinator.isRunning
   }
 
@@ -2035,31 +2399,43 @@ public final class WinEditorController: @unchecked Sendable {
         let url = s.folder.appendingPathComponent(frame.filename)
         let source = try SourceStamp(url: url)
         let crop = s.cropPrev ? frame.crop : nil
+        let isCalibrated = s.roll.filmType == .reversal
+          ? s.roll.reversalCalibration.isCalibrated : s.roll.calibration.isCalibrated
         let key = WinPreviewPresentationKey(
-          source: source, frameID: frame.id, calibration: s.roll.calibration,
-          adjustments: frame.adjustments, orientation: frame.orientation,
+          source: source, frameID: frame.id,
+          filmType: s.roll.filmType,
+          calibration: s.roll.calibration,
+          reversalCalibration: s.roll.reversalCalibration,
+          adjustments: frame.adjustments,
+          reversalAdjustments: frame.reversalAdjustments,
+          orientation: frame.orientation,
           crop: crop, stage: s.stage,
-          sprocketWhitening: s.roll.calibration.isCalibrated ? s.roll.sprocketWhitening : .init(),
+          sprocketWhitening: (isCalibrated && s.roll.filmType == .negative) ? s.roll.sprocketWhitening : .init(),
           protectedCrop: frame.crop)
         let input = try await imageService.preview(url)
         let stillValid = lock.withLock { generation == previewWarmupGeneration && canWarmPreviewsLocked }
         guard !Task.isCancelled, stillValid else { return }
         let alreadyCached = lock.withLock {
-          presentationCache.contains(key, histogramStage: s.roll.calibration.isCalibrated ? s.hStage : nil)
+          presentationCache.contains(key, histogramStage: isCalibrated ? s.hStage : nil)
         }
         if !alreadyCached {
           let result = try await renderer.render(
             input.0, calibration: s.roll.calibration, adjustments: frame.adjustments,
-            assets: s.assets, stage: s.stage, original: !s.roll.calibration.isCalibrated,
+            assets: s.assets, stage: s.stage, original: !isCalibrated,
             orientation: frame.orientation, inputIdentity: UUID(), crop: crop,
             sourceWidth: input.1, sourceHeight: input.2,
             includeHistogram: true, histogramStage: s.hStage, histogramCrop: frame.crop,
-            sprocketWhitening: key.sprocketWhitening, protectedCrop: frame.crop)
+            sprocketWhitening: key.sprocketWhitening, protectedCrop: frame.crop,
+            filmType: s.roll.filmType,
+            reversalCalibration: s.roll.reversalCalibration,
+            reversalAdjustments: frame.reversalAdjustments)
           lock.withLock {
             guard generation == previewWarmupGeneration, canWarmPreviewsLocked,
                   let curFolder = self.folder, PlatformFS.sameDirectory(curFolder, s.folder),
                   self.project?.id == s.roll.id,
+                  self.project?.filmType == s.roll.filmType,
                   self.project?.calibration == s.roll.calibration,
+                  self.project?.reversalCalibration == s.roll.reversalCalibration,
                   self.project?.sprocketWhitening == s.roll.sprocketWhitening,
                   self.project?.frames.first(where: { $0.id == frame.id }) == frame,
                   self.stage == s.stage, self.histogramStage == s.hStage,
@@ -2116,7 +2492,10 @@ public final class WinEditorController: @unchecked Sendable {
       calibration: request.context.calibration,
       adjustments: request.adjustments,
       lut: request.assets.lut(for: request.adjustments.cineonLogLUT),
-      stage: request.context.histogramStage)
+      stage: request.context.histogramStage,
+      filmType: request.context.filmType,
+      reversalCalibration: request.context.reversalCalibration,
+      reversalAdjustments: request.reversalAdjustments)
     if value != histogramProbe {
       histogramProbe = value
       return true
@@ -2136,13 +2515,119 @@ public final class WinEditorController: @unchecked Sendable {
 
   private func endAdjustmentLocked() {
     if let old = gestureBefore, let current = project,
-       old.frames != current.frames || old.sprocketWhitening != current.sprocketWhitening {
-      registerUndoLocked(old: old, name: old.sprocketWhitening != current.sprocketWhitening ? "齿孔置白" : "调整参数")
+       old.frames != current.frames || old.sprocketWhitening != current.sprocketWhitening
+        || old.reversalCalibration != current.reversalCalibration {
+      let name: String
+      if old.sprocketWhitening != current.sprocketWhitening { name = "齿孔置白" }
+      else if old.reversalCalibration != current.reversalCalibration { name = "调整观看反差" }
+      else { name = "调整参数" }
+      registerUndoLocked(old: old, name: name)
       refreshThumbnailsLocked(changedFrom: old, to: current)
     }
     gestureBefore = nil
     scheduleSaveLocked(immediate: true)
     schedulePreviewWarmupLocked()
+  }
+
+  private func editReversalLocked(actionName: String = "调整参数", _ mutate: (inout ReversalFrameAdjustments) -> Void) {
+    guard var next = project, next.filmType == .reversal,
+          let index = next.frames.firstIndex(where: { $0.id == selection.activeFrameID }) else { return }
+    let old = next
+    mutate(&next.frames[index].reversalAdjustments)
+    do { try ReversalPipeline.validate(next.frames[index].reversalAdjustments) } catch {
+      errorMessage = error.localizedDescription
+      return
+    }
+    guard next.frames[index].reversalAdjustments != old.frames[index].reversalAdjustments else { return }
+    if gestureBefore == nil { registerUndoLocked(old: old, name: actionName) }
+    project = next
+    dirty = true
+    renderLocked()
+    scheduleSaveLocked()
+    if gestureBefore == nil { refreshThumbnailsLocked(affectedIDs: [next.frames[index].id]) }
+  }
+
+  private func setReversalGammaViewLocked(_ gammaView: Float) {
+    guard var next = project, next.filmType == .reversal else { return }
+    let old = next
+    do {
+      let updated = try ReversalPipeline.recalibrate(next.reversalCalibration, gammaView: gammaView)
+      guard updated != old.reversalCalibration else { return }
+      next.reversalCalibration = updated
+      if gestureBefore == nil { registerUndoLocked(old: old, name: "调整观看反差") }
+      project = next
+      dirty = true
+      renderLocked()
+      scheduleSaveLocked(immediate: gestureBefore == nil)
+      if gestureBefore == nil { refreshThumbnailsLocked() }
+    } catch {
+      errorMessage = error.localizedDescription
+    }
+  }
+
+  private func commitSwitchFilmTypeLocked(to newType: FilmType) {
+    guard let old = project, old.filmType != newType,
+          !isExporting, !isLoading, !isCropping, !isAutoCropping else { return }
+    stopTimingKeyLocked()
+    endAdjustmentLocked()
+    cancelSamplingLocked()
+    cancelRollTimingLocked()
+    cancelReversalAutoWhiteLocked()
+    cancelReversalAutoExposureLocked()
+    cancelAutoCropLocked()
+    sampling = false
+    whitePointSampling = false
+    let cmos = old.filmType == .reversal ? old.reversalCalibration.cmosMatrix : old.calibration.cmosMatrix
+    var next = old
+    next.filmType = newType
+    var negCal = FilmCalibration()
+    negCal.cmosMatrix = cmos
+    negCal.sampledCMOSMatrix = cmos
+    negCal.matrix = .ledLightSource
+    negCal.sampledDensityMatrix = .ledLightSource
+    next.calibration = negCal
+    var revCal = ReversalCalibration()
+    revCal.cmosMatrix = cmos
+    revCal.sampledCMOSMatrix = cmos
+    next.reversalCalibration = revCal
+    next.sprocketWhitening = .init()
+    for index in next.frames.indices {
+      next.frames[index].adjustments = .init()
+      next.frames[index].reversalAdjustments = .init()
+    }
+    registerUndoLocked(old: old, name: "切换为\(newType.label)")
+    snapshot = nil
+    project = next
+    presentationCache.clear()
+    stage = .final
+    dirty = true
+    renderLocked()
+    refreshThumbnailsLocked()
+    scheduleSaveLocked(immediate: true)
+  }
+
+  private func exclusionTargetsLocked(for frameID: UUID? = nil) -> Set<UUID> {
+    if let frameID, !selection.selectedFrameIDs.contains(frameID) { return [frameID] }
+    return selection.selectedFrameIDs
+  }
+
+  private func toggleExclusionLocked(for frameID: UUID? = nil) {
+    guard canToggleExclusionLocked else { return }
+    stopTimingKeyLocked()
+    endAdjustmentLocked()
+    guard let old = project else { return }
+    let targets = exclusionTargetsLocked(for: frameID)
+    let frames = old.frames.filter { targets.contains($0.id) }
+    guard !frames.isEmpty else { return }
+    let excluded = !frames.allSatisfy(\.isExcluded)
+    var next = old
+    for index in next.frames.indices where targets.contains(next.frames[index].id) {
+      next.frames[index].isExcluded = excluded
+    }
+    registerUndoLocked(old: old, name: excluded ? "排除照片" : "取消排除")
+    project = next
+    dirty = true
+    scheduleSaveLocked(immediate: true)
   }
 
   private func editLocked(actionName: String = "调整参数", _ mutate: (inout FrameAdjustments) -> Void) {
@@ -2165,6 +2650,41 @@ public final class WinEditorController: @unchecked Sendable {
 
   private func handleTimingKeyLocked(_ key: String, step: Int = 1) {
     guard activeFrameLocked != nil else { return }
+    if isReversalLocked {
+      let delta = Double(max(0, min(400, step))) * 0.01
+      if timingMode == .simple {
+        let axis: ReversalSimpleAxis
+        let sign: Double
+        switch key.lowercased() {
+        case "w": axis = .exposure; sign = 1
+        case "s": axis = .exposure; sign = -1
+        case "q": axis = .temperature; sign = -1
+        case "e": axis = .temperature; sign = 1
+        case "a": axis = .tint; sign = -1
+        case "d": axis = .tint; sign = 1
+        default: return
+        }
+        editReversalLocked { $0 = axis.moving(sign * delta, in: $0) }
+        return
+      }
+      func clamped(_ value: Float, _ sign: Float, range: ClosedRange<Float>) -> Float {
+        min(range.upperBound, max(range.lowerBound, ((value + sign * Float(delta)) * 1000).rounded() / 1000))
+      }
+      editReversalLocked { a in
+        switch key.lowercased() {
+        case "q": a.red = clamped(a.red, -1, range: ReversalFrameAdjustments.timingRange)
+        case "e": a.red = clamped(a.red, 1, range: ReversalFrameAdjustments.timingRange)
+        case "a": a.green = clamped(a.green, -1, range: ReversalFrameAdjustments.timingRange)
+        case "d": a.green = clamped(a.green, 1, range: ReversalFrameAdjustments.timingRange)
+        case "z": a.blue = clamped(a.blue, -1, range: ReversalFrameAdjustments.timingRange)
+        case "c": a.blue = clamped(a.blue, 1, range: ReversalFrameAdjustments.timingRange)
+        case "w": a.exposure = clamped(a.exposure, 1, range: ReversalFrameAdjustments.exposureRange)
+        case "s": a.exposure = clamped(a.exposure, -1, range: ReversalFrameAdjustments.exposureRange)
+        default: break
+        }
+      }
+      return
+    }
     let step = max(0, min(TimingParameters.range.count - 1, step))
     if timingMode == .simple {
       let axis: SimpleTimingAxis
@@ -2202,6 +2722,16 @@ public final class WinEditorController: @unchecked Sendable {
     func adjusted(_ value: Float, _ direction: Float) -> Float {
       min(2, max(0.25, ((value + direction * step) * 100).rounded() / 100))
     }
+    if isReversalLocked {
+      editReversalLocked { a in
+        switch key.lowercased() {
+        case "w": a.contrast = adjusted(a.contrast, 1)
+        case "s": a.contrast = adjusted(a.contrast, -1)
+        default: break
+        }
+      }
+      return
+    }
     editLocked { a in
       switch key.lowercased() {
       case "q": a.contrast.red = adjusted(a.contrast.red, -1)
@@ -2226,10 +2756,13 @@ public final class WinEditorController: @unchecked Sendable {
   private func applyRestoredProjectLocked(_ value: RollProject) {
     guard let old = project else { return }
     cancelRollTimingLocked()
+    cancelReversalAutoWhiteLocked()
+    cancelReversalAutoExposureLocked()
     cancelAutoCropLocked()
     resetAutoCropReviewLocked()
     cancelSamplingLocked()
     sampling = false
+    whitePointSampling = false
     isCropping = false
     cropDraft = nil
     let oldFrame = old.frames.first(where: { $0.id == selection.activeFrameID })
@@ -2242,7 +2775,13 @@ public final class WinEditorController: @unchecked Sendable {
     var restored = value
     restored.name = old.name
     restored.exportSettings = old.exportSettings
+    let filmTypeChanged = old.filmType != value.filmType
     project = restored
+    if filmTypeChanged {
+      snapshot = nil
+      presentationCache.clear()
+      stage = .final
+    }
     let available = value.frames.filter { !$0.isMissing }.map(\.id)
     if let id = selection.activeFrameID, !available.contains(id) {
       selection = SelectionState()
@@ -2253,7 +2792,8 @@ public final class WinEditorController: @unchecked Sendable {
     dirty = true
     if old.frames.map({ $0.filename }) != value.frames.map({ $0.filename }) { loadActiveLocked() }
     else { renderLocked() }
-    refreshThumbnailsLocked(changedFrom: old, to: value)
+    if filmTypeChanged { refreshThumbnailsLocked() }
+    else { refreshThumbnailsLocked(changedFrom: old, to: value) }
     scheduleSaveLocked(immediate: true)
   }
 
@@ -2361,7 +2901,7 @@ public final class WinEditorController: @unchecked Sendable {
       return
     }
     endAdjustmentLocked()
-    let frames = old.frames.filter { !$0.isMissing }
+    let frames = old.frames.filter { !$0.isMissing && !$0.isExcluded }
     let targets = Set(frames.filter {
       !preserveExisting || ($0.crop == nil && $0.cropOrigin == nil)
     }.map(\.id))
@@ -2370,6 +2910,7 @@ public final class WinEditorController: @unchecked Sendable {
       return
     }
     let inputs = frames.map { AutoCropInput(id: $0.id, url: folder.appendingPathComponent($0.filename)) }
+    let filmType = old.filmType
     let generation = UUID()
     autoCropGeneration = generation
     isAutoCropping = true
@@ -2377,7 +2918,7 @@ public final class WinEditorController: @unchecked Sendable {
     autoCropTask = Task.detached(priority: .userInitiated) { [weak self] in
       guard let self else { return }
       do {
-        let results = try await WinAutoCropService.run(inputs: inputs, targets: targets, aspectRatio: aspectRatio) { text in
+        let results = try await WinAutoCropService.run(inputs: inputs, targets: targets, aspectRatio: aspectRatio, filmType: filmType) { text in
           self.lock.withLock {
             if self.autoCropGeneration == generation {
               self.autoCropProgressText = text
@@ -2451,7 +2992,7 @@ public final class WinEditorController: @unchecked Sendable {
   }
 
   private func reviewAutoCropsLocked() {
-    guard !isAutoCropping, let frames = project?.frames.filter({ !$0.isMissing }), !frames.isEmpty else { return }
+    guard !isAutoCropping, let frames = project?.frames.filter({ !$0.isMissing && !$0.isExcluded }), !frames.isEmpty else { return }
     let target = frames.first(where: { $0.cropNeedsReview })
       ?? frames.first(where: { $0.cropOrigin == .automatic }) ?? frames.first!
     guard saveCropBeforeSwitchingLocked() else { return }
@@ -2783,7 +3324,7 @@ public final class WinEditorController: @unchecked Sendable {
         if preserveEdited && (a.timing != TimingParameters() || a.contrast != ContrastParameters()) { continue }
         next.frames[index].adjustments.cineonLogLUT = lut
         var timing = result.timing
-        if rollTimingAutoExposure {
+        if rollTimingAutoExposure && !next.frames[index].isExcluded {
           guard let master = result.masters[next.frames[index].id], TimingParameters.range.contains(master) else {
             throw PrintroomError.invalid("自动曝光结果不完整，请重新分析。")
           }
@@ -2805,7 +3346,11 @@ public final class WinEditorController: @unchecked Sendable {
   private func cancelSamplingLocked() {
     continueRollTimingAfterFilmBase = false
     pendingMatrixCalibration = nil
+    pendingReversalMatrixCalibration = nil
+    whitePointSampling = false
     cancelNeutralPickerLocked()
+    cancelReversalAutoWhiteLocked()
+    cancelReversalAutoExposureLocked()
     sampleTask?.cancel()
     sampleRevision += 1
   }
@@ -2820,6 +3365,55 @@ public final class WinEditorController: @unchecked Sendable {
 
   private func sampleBaseLocked(_ rect: PixelRect) {
     guard let folder, let frame = activeFrameLocked, let project else { return }
+    if project.filmType == .reversal {
+      let existing = project.reversalCalibration
+      let continueToAutoWhite = continueRollTimingAfterFilmBase
+      cancelSamplingLocked()
+      let revision = sampleRevision
+      let id = frame.id
+      let cmos = existing.cmosMatrix
+      let rollID = project.id
+      sampling = false
+      cancelPreviewWarmupLocked()
+      let fileURL = folder.appendingPathComponent(frame.filename)
+      let imgSvc = imageService
+      sampleTask = Task.detached(priority: .userInitiated) { [weak self] in
+        guard let self else { return }
+        do {
+          let result = try await imgSvc.sampleReversalBorder(
+            fileURL, rect: rect, frameID: id, cmosMatrix: cmos, existing: existing)
+          try Task.checkCancellation()
+          self.lock.withLock {
+            guard revision == self.sampleRevision, var next = self.project,
+                  next.id == rollID, next.filmType == .reversal else { return }
+            guard next.reversalCalibration.cmosMatrix == cmos else { return }
+            let completedCalibration = !next.reversalCalibration.isCalibrated && result.isCalibrated
+            next.reversalCalibration = result
+            if let old = self.project { self.registerUndoLocked(old: old, name: "片基校准") }
+            self.project = next
+            if completedCalibration { self.stage = .final }
+            self.dirty = true
+            self.renderLocked()
+            self.refreshThumbnailsLocked()
+            self.scheduleSaveLocked(immediate: true)
+            if continueToAutoWhite && self.errorMessage == nil {
+              self.requestReversalAutoWhiteConfirmationLocked()
+            }
+            self.bumpLocked()
+          }
+        } catch {
+          if !(error is CancellationError) {
+            self.lock.withLock {
+              if revision == self.sampleRevision {
+                self.errorMessage = error.localizedDescription
+                self.bumpLocked()
+              }
+            }
+          }
+        }
+      }
+      return
+    }
     let continueToRollTiming = continueRollTimingAfterFilmBase
     cancelSamplingLocked()
     let revision = sampleRevision
@@ -2867,9 +3461,321 @@ public final class WinEditorController: @unchecked Sendable {
     }
   }
 
+  private func sampleDisplayedWhitePointLocked(_ rect: PixelRect) {
+    guard hasImageLocked, let geometry = displayGeometryLocked else { return }
+    whitePointSampling = false
+    let corners = [
+      geometry.sourcePoint(outputX: Double(rect.x), outputY: Double(rect.y)),
+      geometry.sourcePoint(outputX: Double(rect.x + rect.width), outputY: Double(rect.y)),
+      geometry.sourcePoint(outputX: Double(rect.x), outputY: Double(rect.y + rect.height)),
+      geometry.sourcePoint(outputX: Double(rect.x + rect.width), outputY: Double(rect.y + rect.height)),
+    ]
+    let minX = max(0, min(sourceWidth - 1, Int(floor(corners.map(\.x).min()!))))
+    let minY = max(0, min(sourceHeight - 1, Int(floor(corners.map(\.y).min()!))))
+    let maxX = max(0, min(sourceWidth, Int(ceil(corners.map(\.x).max()!))))
+    let maxY = max(0, min(sourceHeight, Int(ceil(corners.map(\.y).max()!))))
+    guard maxX > minX, maxY > minY else { return }
+    sampleWhitePointLocked(PixelRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
+  }
+
+  private func sampleWhitePointLocked(_ rect: PixelRect) {
+    guard let folder, let frame = activeFrameLocked, let project, project.filmType == .reversal else { return }
+    let existing = project.reversalCalibration
+    cancelSamplingLocked()
+    let revision = sampleRevision
+    let cmos = existing.cmosMatrix
+    let rollID = project.id
+    whitePointSampling = false
+    cancelPreviewWarmupLocked()
+    let fileURL = folder.appendingPathComponent(frame.filename)
+    let imgSvc = imageService
+    sampleTask = Task.detached(priority: .userInitiated) { [weak self] in
+      guard let self else { return }
+      do {
+        let result = try await imgSvc.sampleReversalWhitePoint(fileURL, rect: rect, existing: existing)
+        try Task.checkCancellation()
+        self.lock.withLock {
+          guard revision == self.sampleRevision, let current = self.project,
+                current.id == rollID, current.filmType == .reversal else { return }
+          guard current.reversalCalibration.cmosMatrix == cmos else { return }
+          self.commitReversalCalibrationLocked(result, name: "白色校准")
+          self.bumpLocked()
+        }
+      } catch {
+        if !(error is CancellationError) {
+          self.lock.withLock {
+            if revision == self.sampleRevision {
+              self.errorMessage = error.localizedDescription
+              self.bumpLocked()
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func reversalCalibrationSourceLocked(_ roll: RollProject) throws -> URL {
+    guard let folder,
+          let source = roll.frames.first(where: { $0.id == roll.reversalCalibration.sourceFrameID }),
+          !source.isMissing else {
+      throw PrintroomError.invalid("无法读取片基采样来源。")
+    }
+    let url = folder.appendingPathComponent(source.filename)
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      throw PrintroomError.invalid("无法读取片基采样来源。")
+    }
+    return url
+  }
+
+  private func commitReversalCalibrationLocked(_ calibration: ReversalCalibration, name: String) {
+    guard let old = project, var next = project, old.reversalCalibration != calibration else { return }
+    let completedCalibration = !old.reversalCalibration.isCalibrated && calibration.isCalibrated
+    next.reversalCalibration = calibration
+    registerUndoLocked(old: old, name: name)
+    project = next
+    if completedCalibration { stage = .final }
+    dirty = true
+    renderLocked()
+    refreshThumbnailsLocked()
+    scheduleSaveLocked(immediate: true)
+  }
+
+  private func requestReversalAutoWhiteLocked() {
+    guard canOpenReversalAutoWhiteLocked else { return }
+    stopTimingKeyLocked()
+    endAdjustmentLocked()
+    cancelNeutralPickerLocked()
+    if !hasAllReversalFramesCroppedLocked {
+      showMissingReversalCropDialog = true
+      return
+    }
+    if !hasReversalBorderLocked {
+      showMissingFilmBaseDialog = true
+      return
+    }
+    showReversalAutoWhiteConfirmation = true
+  }
+
+  private func requestReversalAutoWhiteConfirmationLocked() {
+    guard canStartReversalAutoWhiteLocked else { return }
+    showReversalAutoWhiteConfirmation = true
+  }
+
+  private func cancelReversalAutoWhiteLocked() {
+    reversalAutoWhiteTask?.cancel()
+    reversalAutoWhiteTask = nil
+    reversalAutoWhiteGeneration = UUID()
+    showMissingReversalCropDialog = false
+    showMissingFilmBaseDialog = false
+    showReversalAutoWhiteConfirmation = false
+    showReversalAutoWhiteDialog = false
+    isAnalyzingReversalAutoWhite = false
+    reversalAutoWhiteProgress = ""
+    reversalAutoWhiteSnapshot = nil
+    reversalAutoWhiteResult = nil
+    reversalAutoWhiteError = nil
+  }
+
+  private func startReversalAutoWhiteLocked() {
+    guard canStartReversalAutoWhiteLocked, let folder, let old = project else { return }
+    stopTimingKeyLocked()
+    endAdjustmentLocked()
+    cancelSamplingLocked()
+    cancelNeutralPickerLocked()
+    reversalAutoWhiteSnapshot = old
+    reversalAutoWhiteResult = nil
+    reversalAutoWhiteError = nil
+    let generation = UUID()
+    reversalAutoWhiteGeneration = generation
+    showReversalAutoWhiteDialog = true
+    isAnalyzingReversalAutoWhite = true
+    reversalAutoWhiteProgress = "正在分析…"
+    reversalAutoWhiteTask = Task.detached(priority: .userInitiated) { [weak self] in
+      guard let self else { return }
+      do {
+        let result = try await WinReversalWhitePointService.run(project: old, folder: folder) { text in
+          self.lock.withLock {
+            if self.reversalAutoWhiteGeneration == generation {
+              self.reversalAutoWhiteProgress = text
+              self.bumpLocked()
+            }
+          }
+        }
+        try Task.checkCancellation()
+        self.lock.withLock {
+          guard self.reversalAutoWhiteGeneration == generation else { return }
+          self.reversalAutoWhiteResult = result
+          self.isAnalyzingReversalAutoWhite = false
+          self.reversalAutoWhiteTask = nil
+          self.bumpLocked()
+        }
+      } catch {
+        if !(error is CancellationError) {
+          self.lock.withLock {
+            guard self.reversalAutoWhiteGeneration == generation else { return }
+            self.reversalAutoWhiteError = error.localizedDescription
+            self.isAnalyzingReversalAutoWhite = false
+            self.reversalAutoWhiteTask = nil
+            self.bumpLocked()
+          }
+        }
+      }
+    }
+  }
+
+  private func applyReversalAutoWhiteLocked() {
+    guard !isAnalyzingReversalAutoWhite, let result = reversalAutoWhiteResult,
+          let old = reversalAutoWhiteSnapshot, let current = project else { return }
+    do {
+      guard current.id == old.id, current.filmType == .reversal,
+            current.reversalCalibration == old.reversalCalibration else {
+        throw PrintroomError.invalid("照片或参数已改变，请重新分析。")
+      }
+      for stamp in result.sources where try SourceStamp(url: stamp.url) != stamp {
+        throw PrintroomError.invalid("源照片已改变，请重新分析。")
+      }
+      var next = current
+      let completedCalibration = !current.reversalCalibration.isCalibrated && result.calibration.isCalibrated
+      next.reversalCalibration = result.calibration
+      if next.reversalCalibration != current.reversalCalibration {
+        registerUndoLocked(old: current, name: "白色对齐")
+        project = next
+        if completedCalibration { stage = .final }
+        dirty = true
+        renderLocked()
+        refreshThumbnailsLocked()
+        scheduleSaveLocked(immediate: true)
+      }
+      cancelReversalAutoWhiteLocked()
+    } catch {
+      reversalAutoWhiteError = error.localizedDescription
+      reversalAutoWhiteResult = nil
+    }
+  }
+
+  private func requestReversalAutoExposureLocked() {
+    guard canOpenReversalAutoExposureLocked else { return }
+    stopTimingKeyLocked()
+    endAdjustmentLocked()
+    cancelNeutralPickerLocked()
+    if !hasAllReversalFramesCroppedLocked {
+      showMissingReversalCropDialog = true
+      return
+    }
+    if !hasFilmBaseLocked {
+      showMissingReversalCalibrationDialog = true
+      return
+    }
+    showReversalAutoExposureConfirmation = true
+  }
+
+  private func cancelReversalAutoExposureLocked() {
+    reversalAutoExposureTask?.cancel()
+    reversalAutoExposureTask = nil
+    reversalAutoExposureGeneration = UUID()
+    showMissingReversalCalibrationDialog = false
+    showReversalAutoExposureConfirmation = false
+    showReversalAutoExposureDialog = false
+    isAnalyzingReversalAutoExposure = false
+    reversalAutoExposureProgress = ""
+    reversalAutoExposureSnapshot = nil
+    reversalAutoExposureResult = nil
+    reversalAutoExposureError = nil
+  }
+
+  private func startReversalAutoExposureLocked() {
+    guard canStartReversalAutoExposureLocked, let folder, let old = project else { return }
+    stopTimingKeyLocked()
+    endAdjustmentLocked()
+    cancelSamplingLocked()
+    cancelNeutralPickerLocked()
+    reversalAutoExposureSnapshot = old
+    reversalAutoExposureResult = nil
+    reversalAutoExposureError = nil
+    let generation = UUID()
+    reversalAutoExposureGeneration = generation
+    showReversalAutoExposureDialog = true
+    isAnalyzingReversalAutoExposure = true
+    reversalAutoExposureProgress = "正在分析…"
+    reversalAutoExposureTask = Task.detached(priority: .userInitiated) { [weak self] in
+      guard let self else { return }
+      do {
+        let result = try await WinReversalAutoExposureService.run(project: old, folder: folder) { text in
+          self.lock.withLock {
+            if self.reversalAutoExposureGeneration == generation {
+              self.reversalAutoExposureProgress = text
+              self.bumpLocked()
+            }
+          }
+        }
+        try Task.checkCancellation()
+        self.lock.withLock {
+          guard self.reversalAutoExposureGeneration == generation else { return }
+          self.reversalAutoExposureResult = result
+          self.isAnalyzingReversalAutoExposure = false
+          self.reversalAutoExposureTask = nil
+          self.bumpLocked()
+        }
+      } catch {
+        if !(error is CancellationError) {
+          self.lock.withLock {
+            guard self.reversalAutoExposureGeneration == generation else { return }
+            self.reversalAutoExposureError = error.localizedDescription
+            self.isAnalyzingReversalAutoExposure = false
+            self.reversalAutoExposureTask = nil
+            self.bumpLocked()
+          }
+        }
+      }
+    }
+  }
+
+  private func applyReversalAutoExposureLocked(preserveEdited: Bool) {
+    guard !isAnalyzingReversalAutoExposure, let result = reversalAutoExposureResult,
+          let old = reversalAutoExposureSnapshot, let current = project else { return }
+    do {
+      guard current.id == old.id, current.filmType == .reversal,
+            current.reversalCalibration == old.reversalCalibration,
+            current.frames == old.frames else {
+        throw PrintroomError.invalid("照片或参数已改变，请重新分析。")
+      }
+      for stamp in result.sources where try SourceStamp(url: stamp.url) != stamp {
+        throw PrintroomError.invalid("源照片已改变，请重新分析。")
+      }
+      var next = current
+      var targets = Set<UUID>()
+      for index in next.frames.indices where !next.frames[index].isMissing && !next.frames[index].isExcluded {
+        if preserveEdited && next.frames[index].reversalAdjustments != ReversalFrameAdjustments() {
+          continue
+        }
+        guard let exposure = result.exposures[next.frames[index].id],
+              ReversalFrameAdjustments.exposureRange.contains(exposure) else {
+          throw PrintroomError.invalid("自动曝光结果不完整，请重新分析。")
+        }
+        next.frames[index].reversalAdjustments.exposure = exposure
+        targets.insert(next.frames[index].id)
+      }
+      if next.frames != current.frames {
+        registerUndoLocked(old: current, name: "整卷自动曝光")
+        project = next
+        dirty = true
+        renderLocked()
+        refreshThumbnailsLocked(affectedIDs: targets)
+        scheduleSaveLocked(immediate: true)
+      }
+      cancelReversalAutoExposureLocked()
+    } catch {
+      reversalAutoExposureError = error.localizedDescription
+      reversalAutoExposureResult = nil
+    }
+  }
+
   private func toggleNeutralPickerLocked() {
     if neutralPicking || isNeutralSampling { cancelNeutralPickerLocked(); return }
     guard canPickNeutralLocked else { return }
+    if whitePointSampling { whitePointSampling = false }
+    cancelReversalAutoWhiteLocked()
+    cancelReversalAutoExposureLocked()
     neutralPicking = true
   }
 
@@ -2894,12 +3800,15 @@ public final class WinEditorController: @unchecked Sendable {
     let stamp = previewSourceStamp
     let width = sourceWidth, height = sourceHeight, expectedStage = stage
     let url = folder.appendingPathComponent(frame.filename)
+    let runReversal = project.filmType == .reversal
 
     func contextIsCurrentLocked() -> Bool {
       token == neutralRevision && revision == renderRevision && loadID == loadRevision
         && self.folder.map({ PlatformFS.sameDirectory($0, folder) }) == true
         && activeFrameLocked == frame && self.project?.id == project.id
+        && self.project?.filmType == project.filmType
         && self.project?.calibration == project.calibration
+        && self.project?.reversalCalibration == project.reversalCalibration
         && sourceWidth == width && sourceHeight == height && stage == expectedStage
         && !sampling && !isCropping && previewSourceStamp == stamp
     }
@@ -2928,6 +3837,28 @@ public final class WinEditorController: @unchecked Sendable {
           throw PrintroomError.invalid("取样期间源图像已改变，请重新打开照片")
         }
         guard self.lock.withLock({ contextIsCurrentLocked() }) else { return }
+        if runReversal {
+          let solvedRev: ReversalFrameAdjustments
+          do {
+            solvedRev = try ReversalPipeline.solveFrameNeutral(
+              samples, calibration: project.reversalCalibration,
+              adjustments: frame.reversalAdjustments, p3Profile: assets.profile)
+          } catch {
+            return
+          }
+          try Task.checkCancellation()
+          self.lock.withLock {
+            guard contextIsCurrentLocked() else { return }
+            guard (try? SourceStamp(url: url)) == stamp else {
+              self.errorMessage = PrintroomError.invalid("标定期间源图像已改变，请重新打开照片").localizedDescription
+              self.bumpLocked()
+              return
+            }
+            self.editReversalLocked(actionName: "标定 Final 中性点") { $0 = solvedRev }
+            self.bumpLocked()
+          }
+          return
+        }
         let solved: FrameAdjustments
         do {
           solved = try NeutralTiming.solve(
@@ -2975,8 +3906,8 @@ public final class WinEditorController: @unchecked Sendable {
   }
 
   private func copyParametersLocked() {
-    guard let frame = activeFrameLocked else { return }
-    snapshot = ParameterSnapshot(frame: frame)
+    guard let frame = activeFrameLocked, let project else { return }
+    snapshot = ParameterSnapshot(frame: frame, filmType: project.filmType)
   }
 
   private func applyParametersLocked() {
@@ -3029,9 +3960,13 @@ public final class WinEditorController: @unchecked Sendable {
   }
 
   // MARK: - Matrices
+  private var cmosMatrixLocked: MatrixPreset {
+    isReversalLocked ? reversalCalibrationLocked.cmosMatrix : (project?.calibration.cmosMatrix ?? .identity)
+  }
+
   private func matrixOptionsLocked(_ kind: MatrixKind) -> [MatrixPreset] {
     var result = kind.builtIns + matrixLibrary.filter { $0.kind == kind }.map(\.preset)
-    let selected = kind == .cmos ? (project?.calibration.cmosMatrix ?? .identity) : (project?.calibration.matrix ?? .identity)
+    let selected = kind == .cmos ? cmosMatrixLocked : (project?.calibration.matrix ?? .identity)
     if !result.contains(selected) { result.append(selected) }
     return result
   }
@@ -3071,6 +4006,76 @@ public final class WinEditorController: @unchecked Sendable {
 
   private func setMatrixPresetLocked(_ preset: MatrixPreset, kind: MatrixKind) {
     guard let current = project, !preset.isBuiltIn || kind.builtIns.contains(preset) else { return }
+    if current.filmType == .reversal {
+      guard kind == .cmos else { return }
+      var target = pendingReversalMatrixCalibration ?? current.reversalCalibration
+      guard target.cmosMatrix != preset else { return }
+      target.cmosMatrix = preset
+      cancelSamplingLocked()
+      do {
+        guard target.hasBorder else {
+          target.sampledCMOSMatrix = preset
+          commitReversalCalibrationLocked(target, name: "切换CMOS 矩阵")
+          return
+        }
+        guard let rect = target.selection, let sourceID = target.sourceFrameID else {
+          throw PrintroomError.invalid("片基采样记录不完整。")
+        }
+        let sourceURL = try reversalCalibrationSourceLocked(current)
+        let requested = target
+        let revision = sampleRevision
+        pendingReversalMatrixCalibration = requested
+        let imgSvc = imageService
+        sampleTask = Task.detached(priority: .userInitiated) { [weak self] in
+          guard let self else { return }
+          do {
+            let resampled = try await imgSvc.sampleReversalBorder(
+              sourceURL, rect: rect, frameID: sourceID, cmosMatrix: requested.cmosMatrix, existing: nil)
+            try Task.checkCancellation()
+            self.lock.withLock {
+              guard revision == self.sampleRevision,
+                    let latest = self.project, latest.id == current.id,
+                    latest.reversalCalibration == current.reversalCalibration else { return }
+              do {
+                _ = try self.reversalCalibrationSourceLocked(latest)
+                guard resampled.sourceWidth == requested.sourceWidth,
+                      resampled.sourceHeight == requested.sourceHeight else {
+                  throw PrintroomError.invalid("片基采样来源的尺寸与选区记录不匹配。")
+                }
+                let updated: ReversalCalibration
+                if requested.hasRollNeutral {
+                  var combined = resampled
+                  combined.neutralDensity = requested.neutralDensity
+                  updated = try ReversalPipeline.recalibrate(
+                    combined, rollOffsetD: requested.rollOffsetD, gammaView: requested.gammaView)
+                } else {
+                  var partial = resampled
+                  partial.gammaView = requested.gammaView
+                  updated = partial
+                }
+                self.pendingReversalMatrixCalibration = nil
+                self.commitReversalCalibrationLocked(updated, name: "切换矩阵并对齐片基")
+                self.bumpLocked()
+              } catch {
+                self.pendingReversalMatrixCalibration = nil
+                self.errorMessage = error.localizedDescription
+                self.bumpLocked()
+              }
+            }
+          } catch {
+            if !(error is CancellationError) {
+              self.lock.withLock {
+                guard revision == self.sampleRevision else { return }
+                self.pendingReversalMatrixCalibration = nil
+                self.errorMessage = error.localizedDescription
+                self.bumpLocked()
+              }
+            }
+          }
+        }
+      } catch { errorMessage = error.localizedDescription }
+      return
+    }
     var target = pendingMatrixCalibration ?? current.calibration
     if kind == .cmos {
       guard target.cmosMatrix != preset else { return }
@@ -3251,7 +4256,9 @@ public final class WinEditorController: @unchecked Sendable {
     guard next.id == backup.id else { throw PrintroomError.invalid("设置副本属于另一卷底片") }
     for i in next.frames.indices {
       if let source = backup.frames.first(where: { $0.id == next.frames[i].id }) {
+        next.frames[i].isExcluded = source.isExcluded
         next.frames[i].adjustments = source.adjustments
+        next.frames[i].reversalAdjustments = source.reversalAdjustments
         next.frames[i].orientation = source.orientation
         next.frames[i].crop = source.crop
         if let crop = source.crop, crop.geometryVersion == 1, !next.frames[i].isMissing,
@@ -3263,8 +4270,10 @@ public final class WinEditorController: @unchecked Sendable {
     }
     next.exportSettings = backup.exportSettings
     next.name = backup.name
+    next.filmType = backup.filmType
     next.sprocketWhitening = backup.sprocketWhitening
     next.calibration = backup.calibration
+    next.reversalCalibration = backup.reversalCalibration
     next.calibrationNeedsReview = false
     try ProjectStore.save(next, folder: folder)
     cancelSamplingLocked()
@@ -3344,7 +4353,9 @@ public final class WinEditorController: @unchecked Sendable {
   }
 
   private func refreshThumbnailsLocked(changedFrom old: RollProject, to next: RollProject) {
-    guard old.calibration == next.calibration,
+    guard old.filmType == next.filmType,
+          old.calibration == next.calibration,
+          old.reversalCalibration == next.reversalCalibration,
           old.sprocketWhitening == next.sprocketWhitening else {
       refreshThumbnailsLocked()
       return
@@ -3366,12 +4377,16 @@ public final class WinEditorController: @unchecked Sendable {
         return self.lock.withLock {
           guard let curFolder = self.folder, PlatformFS.sameDirectory(curFolder, folder),
                 let current = self.project, current.id == project.id,
+                current.filmType == key.filmType,
                 current.calibration == key.calibration,
+                current.reversalCalibration == key.reversalCalibration,
                 current.sprocketWhitening == key.sprocketWhitening,
                 let frame = current.frames.first(where: { $0.id == key.frameID }),
                 !frame.isMissing,
                 frame.filename == project.frames.first(where: { $0.id == key.frameID })?.filename,
-                frame.adjustments == key.adjustments, frame.orientation == key.orientation,
+                frame.adjustments == key.adjustments,
+                frame.reversalAdjustments == key.reversalAdjustments,
+                frame.orientation == key.orientation,
                 frame.crop == key.crop else { return false }
           self.thumbnailBitmaps[key.frameID] = bitmap
           self.thumbnailRevisions[key.frameID] = (self.thumbnailRevisions[key.frameID] ?? 0) &+ 1
@@ -3606,12 +4621,13 @@ public final class WinEditorController: @unchecked Sendable {
     }
     let histDTO = histogram.map { h in
       WinHistogramDTO(
-        stage: h.stage.rawValue, sampleCount: h.sampleCount,
+        stage: h.stage.rawValue, sampleCount: h.sampleCount, domainMax: h.domainMax,
         binsR: h.channels[0].bins, binsG: h.channels[1].bins, binsB: h.channels[2].bins)
     }
     let frameDTOs = (project?.frames ?? []).map { f in
       WinFrameDTO(
         id: f.id.uuidString, filename: f.filename, isMissing: f.isMissing,
+        isExcluded: f.isExcluded,
         needsReview: f.cropNeedsReview, thumbnailRevision: thumbnailRevisions[f.id] ?? 0)
     }
     let es = exportSettingsLocked
@@ -3638,6 +4654,9 @@ public final class WinEditorController: @unchecked Sendable {
     let presentsCrop = cropPreviewTransition?.isCropping ?? isCropping
     let activeGeom = cropPreviewTransition?.geometry ?? cropDraftGeometryLocked
 
+    let revAdj = reversalAdjustmentsLocked
+    let revCal = reversalCalibrationLocked
+
     return WinUIStateSnapshot(
       revision: stateRevision,
       isImporting: isImporting,
@@ -3646,6 +4665,10 @@ public final class WinEditorController: @unchecked Sendable {
       importFailure: importFailure,
       hasProject: project != nil,
       projectID: project?.id.uuidString,
+      filmType: filmTypeLocked.rawValue,
+      hasCalibrationOrEdits: hasCalibrationOrEditsLocked,
+      hasReversalBorder: hasReversalBorderLocked,
+      hasReversalRollNeutral: hasReversalRollNeutralLocked,
       rollName: rollNameLocked,
       folderPath: folder?.path,
       needsInitialRollNaming: needsInitialRollNaming,
@@ -3665,6 +4688,25 @@ public final class WinEditorController: @unchecked Sendable {
       showRollTimingDialog: showRollTimingDialog,
       rollTimingProgress: rollTimingProgress,
       rollTimingError: rollTimingError,
+      showMissingReversalCropDialog: showMissingReversalCropDialog,
+      showMissingReversalCalibrationDialog: showMissingReversalCalibrationDialog,
+      showReversalAutoWhiteConfirmation: showReversalAutoWhiteConfirmation,
+      showReversalAutoWhiteDialog: showReversalAutoWhiteDialog,
+      isAnalyzingReversalAutoWhite: isAnalyzingReversalAutoWhite,
+      reversalAutoWhiteProgress: reversalAutoWhiteProgress,
+      reversalAutoWhiteError: reversalAutoWhiteError,
+      showReversalAutoExposureConfirmation: showReversalAutoExposureConfirmation,
+      showReversalAutoExposureDialog: showReversalAutoExposureDialog,
+      isAnalyzingReversalAutoExposure: isAnalyzingReversalAutoExposure,
+      reversalAutoExposureProgress: reversalAutoExposureProgress,
+      reversalAutoExposureError: reversalAutoExposureError,
+      uncroppedReversalFrameCount: uncroppedReversalFrameCountLocked,
+      hasAllReversalFramesCropped: hasAllReversalFramesCroppedLocked,
+      canOpenReversalAutoWhite: canOpenReversalAutoWhiteLocked,
+      canStartReversalAutoWhite: canStartReversalAutoWhiteLocked,
+      canOpenReversalAutoExposure: canOpenReversalAutoExposureLocked,
+      canStartReversalAutoExposure: canStartReversalAutoExposureLocked,
+      canToggleExclusion: canToggleExclusionLocked,
       isExporting: isExporting,
       exportProgress: exportProgress,
       exportDetail: exportDetail,
@@ -3689,6 +4731,8 @@ public final class WinEditorController: @unchecked Sendable {
       canStartRollTiming: canStartRollTimingLocked,
       canOpenRollTiming: canOpenRollTimingLocked,
       sampling: sampling,
+      whitePointSampling: whitePointSampling,
+      canSampleWhitePoint: canSampleWhitePointLocked,
       neutralPicking: neutralPicking,
       isNeutralSampling: isNeutralSampling,
       stage: stage.rawValue,
@@ -3717,7 +4761,7 @@ public final class WinEditorController: @unchecked Sendable {
       previewHeight: previewBitmap?.height ?? 0,
       histogram: histDTO,
       histogramProbe: histogramProbe.map { [$0.x, $0.y, $0.z] },
-      cmosMatrixID: (project?.calibration.cmosMatrix ?? .identity).id,
+      cmosMatrixID: cmosMatrixLocked.id,
       cmosOptions: cmosOpts,
       densityMatrixID: (project?.calibration.matrix ?? .identity).id,
       densityOptions: denOpts,
@@ -3740,6 +4784,15 @@ public final class WinEditorController: @unchecked Sendable {
       contrastGreen: adj.contrast.green,
       contrastBlue: adj.contrast.blue,
       cineonLogLUT: adj.cineonLogLUT.rawValue,
+      reversalSimpleExposure: ReversalSimpleAxis.exposure.value(in: revAdj),
+      reversalSimpleTemperature: ReversalSimpleAxis.temperature.value(in: revAdj),
+      reversalSimpleTint: ReversalSimpleAxis.tint.value(in: revAdj),
+      reversalExposure: revAdj.exposure,
+      reversalRed: revAdj.red,
+      reversalGreen: revAdj.green,
+      reversalBlue: revAdj.blue,
+      reversalContrast: revAdj.contrast,
+      reversalGammaView: revCal.gammaView,
       copiedSourceName: snapshot?.sourceName,
       frames: frameDTOs,
       exportSettings: esDTO,

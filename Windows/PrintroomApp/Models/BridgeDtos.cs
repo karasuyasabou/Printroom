@@ -32,6 +32,7 @@ public sealed class WinHistogramDto
 {
     [JsonPropertyName("stage")] public int Stage { get; set; }
     [JsonPropertyName("sampleCount")] public int SampleCount { get; set; }
+    [JsonPropertyName("domainMax")] public float DomainMax { get; set; } = 1.0f;
     [JsonPropertyName("binsR")] public ulong[] BinsR { get; set; } = [];
     [JsonPropertyName("binsG")] public ulong[] BinsG { get; set; } = [];
     [JsonPropertyName("binsB")] public ulong[] BinsB { get; set; } = [];
@@ -42,6 +43,7 @@ public sealed class WinFrameDto
     [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("filename")] public string Filename { get; set; } = "";
     [JsonPropertyName("isMissing")] public bool IsMissing { get; set; }
+    [JsonPropertyName("isExcluded")] public bool IsExcluded { get; set; }
     [JsonPropertyName("needsReview")] public bool NeedsReview { get; set; }
     [JsonPropertyName("thumbnailRevision")] public ulong ThumbnailRevision { get; set; }
 }
@@ -77,6 +79,10 @@ public sealed class WinUIStateSnapshot
     [JsonPropertyName("importFailure")] public string? ImportFailure { get; set; }
     [JsonPropertyName("hasProject")] public bool HasProject { get; set; }
     [JsonPropertyName("projectID")] public string? ProjectId { get; set; }
+    [JsonPropertyName("filmType")] public string FilmType { get; set; } = "negative";
+    [JsonPropertyName("hasCalibrationOrEdits")] public bool HasCalibrationOrEdits { get; set; }
+    [JsonPropertyName("hasReversalBorder")] public bool HasReversalBorder { get; set; }
+    [JsonPropertyName("hasReversalRollNeutral")] public bool HasReversalRollNeutral { get; set; }
     [JsonPropertyName("rollName")] public string RollName { get; set; } = "Printroom";
     [JsonPropertyName("folderPath")] public string? FolderPath { get; set; }
     [JsonPropertyName("needsInitialRollNaming")] public bool NeedsInitialRollNaming { get; set; }
@@ -96,6 +102,25 @@ public sealed class WinUIStateSnapshot
     [JsonPropertyName("showRollTimingDialog")] public bool ShowRollTimingDialog { get; set; }
     [JsonPropertyName("rollTimingProgress")] public string RollTimingProgress { get; set; } = "";
     [JsonPropertyName("rollTimingError")] public string? RollTimingError { get; set; }
+    [JsonPropertyName("showMissingReversalCropDialog")] public bool ShowMissingReversalCropDialog { get; set; }
+    [JsonPropertyName("showMissingReversalCalibrationDialog")] public bool ShowMissingReversalCalibrationDialog { get; set; }
+    [JsonPropertyName("showReversalAutoWhiteConfirmation")] public bool ShowReversalAutoWhiteConfirmation { get; set; }
+    [JsonPropertyName("showReversalAutoWhiteDialog")] public bool ShowReversalAutoWhiteDialog { get; set; }
+    [JsonPropertyName("isAnalyzingReversalAutoWhite")] public bool IsAnalyzingReversalAutoWhite { get; set; }
+    [JsonPropertyName("reversalAutoWhiteProgress")] public string ReversalAutoWhiteProgress { get; set; } = "";
+    [JsonPropertyName("reversalAutoWhiteError")] public string? ReversalAutoWhiteError { get; set; }
+    [JsonPropertyName("showReversalAutoExposureConfirmation")] public bool ShowReversalAutoExposureConfirmation { get; set; }
+    [JsonPropertyName("showReversalAutoExposureDialog")] public bool ShowReversalAutoExposureDialog { get; set; }
+    [JsonPropertyName("isAnalyzingReversalAutoExposure")] public bool IsAnalyzingReversalAutoExposure { get; set; }
+    [JsonPropertyName("reversalAutoExposureProgress")] public string ReversalAutoExposureProgress { get; set; } = "";
+    [JsonPropertyName("reversalAutoExposureError")] public string? ReversalAutoExposureError { get; set; }
+    [JsonPropertyName("uncroppedReversalFrameCount")] public int UncroppedReversalFrameCount { get; set; }
+    [JsonPropertyName("hasAllReversalFramesCropped")] public bool HasAllReversalFramesCropped { get; set; }
+    [JsonPropertyName("canOpenReversalAutoWhite")] public bool CanOpenReversalAutoWhite { get; set; }
+    [JsonPropertyName("canStartReversalAutoWhite")] public bool CanStartReversalAutoWhite { get; set; }
+    [JsonPropertyName("canOpenReversalAutoExposure")] public bool CanOpenReversalAutoExposure { get; set; }
+    [JsonPropertyName("canStartReversalAutoExposure")] public bool CanStartReversalAutoExposure { get; set; }
+    [JsonPropertyName("canToggleExclusion")] public bool CanToggleExclusion { get; set; }
     [JsonPropertyName("isExporting")] public bool IsExporting { get; set; }
     [JsonPropertyName("exportProgress")] public double ExportProgress { get; set; }
     [JsonPropertyName("exportDetail")] public string ExportDetail { get; set; } = "";
@@ -120,6 +145,8 @@ public sealed class WinUIStateSnapshot
     [JsonPropertyName("canStartRollTiming")] public bool CanStartRollTiming { get; set; }
     [JsonPropertyName("canOpenRollTiming")] public bool CanOpenRollTiming { get; set; }
     [JsonPropertyName("sampling")] public bool Sampling { get; set; }
+    [JsonPropertyName("whitePointSampling")] public bool WhitePointSampling { get; set; }
+    [JsonPropertyName("canSampleWhitePoint")] public bool CanSampleWhitePoint { get; set; }
     [JsonPropertyName("neutralPicking")] public bool NeutralPicking { get; set; }
     [JsonPropertyName("isNeutralSampling")] public bool IsNeutralSampling { get; set; }
     [JsonPropertyName("stage")] public int Stage { get; set; }
@@ -171,6 +198,15 @@ public sealed class WinUIStateSnapshot
     [JsonPropertyName("contrastGreen")] public float ContrastGreen { get; set; }
     [JsonPropertyName("contrastBlue")] public float ContrastBlue { get; set; }
     [JsonPropertyName("cineonLogLUT")] public string CineonLogLut { get; set; } = "kodak2383";
+    [JsonPropertyName("reversalSimpleExposure")] public double ReversalSimpleExposure { get; set; }
+    [JsonPropertyName("reversalSimpleTemperature")] public double ReversalSimpleTemperature { get; set; }
+    [JsonPropertyName("reversalSimpleTint")] public double ReversalSimpleTint { get; set; }
+    [JsonPropertyName("reversalExposure")] public float ReversalExposure { get; set; }
+    [JsonPropertyName("reversalRed")] public float ReversalRed { get; set; }
+    [JsonPropertyName("reversalGreen")] public float ReversalGreen { get; set; }
+    [JsonPropertyName("reversalBlue")] public float ReversalBlue { get; set; }
+    [JsonPropertyName("reversalContrast")] public float ReversalContrast { get; set; } = 1.0f;
+    [JsonPropertyName("reversalGammaView")] public float ReversalGammaView { get; set; } = 1.2f;
     [JsonPropertyName("copiedSourceName")] public string? CopiedSourceName { get; set; }
     [JsonPropertyName("frames")] public List<WinFrameDto> Frames { get; set; } = [];
     [JsonPropertyName("exportSettings")] public WinExportSettingsDto ExportSettings { get; set; } = new();

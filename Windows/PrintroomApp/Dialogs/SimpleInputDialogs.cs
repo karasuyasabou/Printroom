@@ -15,20 +15,31 @@ public sealed class RenameRollDialog : Window
 {
     private readonly EditorViewModel _vm;
     private readonly string? _folderPath;
+    private readonly string _initialFilmType;
+    private readonly bool _isCurrentRoll;
     private readonly WpfTextBox _nameBox;
     private readonly TextBlock _placeholderText;
+    private readonly WpfButton _negTypeBtn;
+    private readonly WpfButton _revTypeBtn;
     private readonly TextBlock _errorText;
+    private string _selectedFilmType;
 
     public RenameRollDialog(
         EditorViewModel vm,
         string? currentName = null,
         string? folderPath = null,
-        string? folderPlaceholder = null)
+        string? folderPlaceholder = null,
+        string? currentFilmType = null,
+        bool isCurrentRoll = true)
     {
         _vm = vm ?? throw new ArgumentNullException(nameof(vm));
         _folderPath = folderPath;
+        _isCurrentRoll = isCurrentRoll;
+        _initialFilmType = string.Equals(currentFilmType, "reversal", StringComparison.OrdinalIgnoreCase)
+            ? "reversal" : "negative";
+        _selectedFilmType = _initialFilmType;
 
-        Title = "命名胶卷";
+        Title = "胶卷设置";
         Width = 400;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -51,7 +62,7 @@ public sealed class RenameRollDialog : Window
 
         var titleBlock = new TextBlock
         {
-            Text = "命名胶卷",
+            Text = "胶卷设置",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 14)
@@ -88,6 +99,47 @@ public sealed class RenameRollDialog : Window
         inputGrid.Children.Add(_nameBox);
         inputGrid.Children.Add(_placeholderText);
         root.Children.Add(inputGrid);
+
+        // Film Type segmented picker
+        var typeRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+        typeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+        typeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var typeLabel = new TextBlock
+        {
+            Text = "胶片类型",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        typeLabel.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryTextBrush");
+        Grid.SetColumn(typeLabel, 0);
+
+        var pillBorder = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(2),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+        };
+        pillBorder.SetResourceReference(Border.BackgroundProperty, "SecondaryPanelBrush");
+        var pillStack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+
+        _negTypeBtn = new WpfButton { Content = "负片", Width = 72, Height = 24, Padding = new Thickness(0), FontSize = 11.5 };
+        _negTypeBtn.SetResourceReference(StyleProperty, "PillSegmentButtonStyle");
+        _negTypeBtn.Click += (_, _) => { _selectedFilmType = "negative"; UpdateFilmTypeVisuals(); };
+
+        _revTypeBtn = new WpfButton { Content = "反转片", Width = 72, Height = 24, Padding = new Thickness(0), FontSize = 11.5 };
+        _revTypeBtn.SetResourceReference(StyleProperty, "PillSegmentButtonStyle");
+        _revTypeBtn.Click += (_, _) => { _selectedFilmType = "reversal"; UpdateFilmTypeVisuals(); };
+
+        pillStack.Children.Add(_negTypeBtn);
+        pillStack.Children.Add(_revTypeBtn);
+        pillBorder.Child = pillStack;
+        Grid.SetColumn(pillBorder, 1);
+
+        typeRow.Children.Add(typeLabel);
+        typeRow.Children.Add(pillBorder);
+        root.Children.Add(typeRow);
+        UpdateFilmTypeVisuals();
 
         _errorText = new TextBlock
         {
@@ -141,13 +193,38 @@ public sealed class RenameRollDialog : Window
         };
     }
 
+    private void UpdateFilmTypeVisuals()
+    {
+        bool isRev = _selectedFilmType == "reversal";
+        _negTypeBtn.SetResourceReference(BackgroundProperty, isRev ? "SecondaryPanelBrush" : "GoldPillBrush");
+        _negTypeBtn.SetResourceReference(ForegroundProperty, isRev ? "SecondaryTextBrush" : "GoldPillTextBrush");
+        _negTypeBtn.FontWeight = isRev ? FontWeights.Normal : FontWeights.SemiBold;
+        _revTypeBtn.SetResourceReference(BackgroundProperty, isRev ? "GoldPillBrush" : "SecondaryPanelBrush");
+        _revTypeBtn.SetResourceReference(ForegroundProperty, isRev ? "GoldPillTextBrush" : "SecondaryTextBrush");
+        _revTypeBtn.FontWeight = isRev ? FontWeights.SemiBold : FontWeights.Normal;
+    }
+
     private void SaveAndClose()
     {
+        string? filmTypeToSend = _selectedFilmType;
+        if (_isCurrentRoll && !string.Equals(_selectedFilmType, _initialFilmType, StringComparison.OrdinalIgnoreCase)
+            && _vm.State.HasCalibrationOrEdits)
+        {
+            var confirm = System.Windows.MessageBox.Show(this,
+                "将重置所有照片，是否切换？",
+                "切换胶片类型",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes)
+                filmTypeToSend = null;
+        }
+
         using JsonDocument reply = _vm.Dispatch(new
         {
             action = "renameRoll",
             path = _folderPath,
-            name = _nameBox.Text
+            name = _nameBox.Text,
+            filmType = filmTypeToSend
         });
         bool ok = reply.RootElement.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True;
         if (ok)
@@ -159,7 +236,7 @@ public sealed class RenameRollDialog : Window
 
         string? err = reply.RootElement.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String
             ? errEl.GetString()
-            : "命名胶卷失败。";
+            : "保存胶卷设置失败。";
         _errorText.Text = err;
         _errorText.Visibility = Visibility.Visible;
     }
@@ -169,9 +246,11 @@ public sealed class RenameRollDialog : Window
         EditorViewModel vm,
         string? currentName = null,
         string? folderPath = null,
-        string? folderPlaceholder = null)
+        string? folderPlaceholder = null,
+        string? currentFilmType = null,
+        bool isCurrentRoll = true)
     {
-        var dlg = new RenameRollDialog(vm, currentName, folderPath, folderPlaceholder)
+        var dlg = new RenameRollDialog(vm, currentName, folderPath, folderPlaceholder, currentFilmType, isCurrentRoll)
         {
             Owner = owner
         };

@@ -81,14 +81,16 @@ public final class WinDisplayColor: @unchecked Sendable {
   public func makeDisplayBitmap(
     _ buffer: PixelBuffer,
     diagnostic: Bool = false,
-    original: Bool = false
+    original: Bool = false,
+    diagnosticScale: Float = 1.0
   ) throws -> WinDisplayBitmap {
     let (count, overflow) = buffer.width.multipliedReportingOverflow(by: buffer.height)
     guard buffer.width > 0, buffer.height > 0, !overflow, count == buffer.pixels.count else {
       throw PrintroomError.invalid("预览像素尺寸不匹配")
     }
 
-    // Encode linear P3 uncalibrated scan samples into DCIP3_D65 gamma domain first
+    // Encode linear P3 uncalibrated scan samples into DCIP3_D65 gamma domain first,
+    // or normalize physical density diagnostic buffers (e.g. reversal 0..4.0 D -> 0..1).
     let workingBuffer: PixelBuffer
     if original {
       var encoded = [SIMD4<Float>]()
@@ -105,6 +107,17 @@ public final class WinDisplayColor: @unchecked Sendable {
         ))
       }
       workingBuffer = PixelBuffer(width: buffer.width, height: buffer.height, pixels: encoded)
+    } else if diagnostic && diagnosticScale.isFinite && diagnosticScale > 0 && diagnosticScale != 1.0 {
+      let inv = 1.0 / diagnosticScale
+      var scaled = [SIMD4<Float>]()
+      scaled.reserveCapacity(count)
+      for p in buffer.pixels {
+        guard p.x.isFinite && p.y.isFinite && p.z.isFinite else {
+          throw PrintroomError.invalid("预览包含非有限 RGB 数值")
+        }
+        scaled.append(SIMD4(p.x * inv, p.y * inv, p.z * inv, 1))
+      }
+      workingBuffer = PixelBuffer(width: buffer.width, height: buffer.height, pixels: scaled)
     } else {
       workingBuffer = buffer
     }

@@ -166,6 +166,8 @@ public partial class MainWindow : Window
     {
         CanvasControl.FilmBaseSelected += (x, y, w, h) =>
             _vm.Dispatch(new { action = "sampleDisplayedBase", x, y, width = w, height = h });
+        CanvasControl.WhitePointSelected += (x, y, w, h) =>
+            _vm.Dispatch(new { action = "sampleDisplayedWhitePoint", x, y, width = w, height = h });
         CanvasControl.NeutralPicked += (x, y) =>
             _vm.Dispatch(new { action = "pickNeutralDisplayed", x, y });
         CanvasControl.HistogramProbed += (x, y) =>
@@ -205,6 +207,31 @@ public partial class MainWindow : Window
         WireContrastRow(ContrastRedRow, "red");
         WireContrastRow(ContrastGreenRow, "green");
         WireContrastRow(ContrastBlueRow, "blue");
+
+        WireReversalSimpleRow(RevSimpleExposureRow, "exposure");
+        WireReversalSimpleRow(RevSimpleTempRow, "temperature");
+        WireReversalSimpleRow(RevSimpleTintRow, "tint");
+
+        WireReversalRgbRow(RevExposureRow, "exposure");
+        WireReversalRgbRow(RevRedRow, "red");
+        WireReversalRgbRow(RevGreenRow, "green");
+        WireReversalRgbRow(RevBlueRow, "blue");
+
+        RevContrastRow.EditingStarted += () => _vm.Dispatch(new { action = "beginAdjustment" });
+        RevContrastRow.ValueCommitted += v =>
+        {
+            _vm.Dispatch(new { action = "setReversalContrast", doubleValue = v });
+            RevContrastRow.ForceSyncValue(_vm.State.ReversalContrast);
+        };
+        RevContrastRow.EditingEnded += () => _vm.Dispatch(new { action = "endAdjustment" });
+
+        RevGammaViewRow.EditingStarted += () => _vm.Dispatch(new { action = "beginAdjustment" });
+        RevGammaViewRow.ValueCommitted += v =>
+        {
+            _vm.Dispatch(new { action = "setReversalGammaView", doubleValue = v });
+            RevGammaViewRow.ForceSyncValue(_vm.State.ReversalGammaView);
+        };
+        RevGammaViewRow.EditingEnded += () => _vm.Dispatch(new { action = "endAdjustment" });
 
         SprocketThresholdSlider.LostMouseCapture += (_, _) =>
         {
@@ -293,6 +320,45 @@ public partial class MainWindow : Window
                 "red" => st.ContrastRed,
                 "green" => st.ContrastGreen,
                 "blue" => st.ContrastBlue,
+                _ => v
+            };
+            row.ForceSyncValue(clamped);
+        };
+        row.EditingEnded += () => _vm.Dispatch(new { action = "endAdjustment" });
+    }
+
+    private void WireReversalSimpleRow(AdjustmentRowControl row, string axis)
+    {
+        row.EditingStarted += () => _vm.Dispatch(new { action = "beginAdjustment" });
+        row.ValueCommitted += v =>
+        {
+            _vm.Dispatch(new { action = "setReversalSimpleTiming", axis, doubleValue = v });
+            var st = _vm.State;
+            double clamped = axis switch
+            {
+                "exposure" => st.ReversalSimpleExposure,
+                "temperature" => st.ReversalSimpleTemperature,
+                "tint" => st.ReversalSimpleTint,
+                _ => v
+            };
+            row.ForceSyncValue(clamped);
+        };
+        row.EditingEnded += () => _vm.Dispatch(new { action = "endAdjustment" });
+    }
+
+    private void WireReversalRgbRow(AdjustmentRowControl row, string channel)
+    {
+        row.EditingStarted += () => _vm.Dispatch(new { action = "beginAdjustment" });
+        row.ValueCommitted += v =>
+        {
+            _vm.Dispatch(new { action = "setReversalTiming", channel, doubleValue = v });
+            var st = _vm.State;
+            double clamped = channel switch
+            {
+                "exposure" => st.ReversalExposure,
+                "red" => st.ReversalRed,
+                "green" => st.ReversalGreen,
+                "blue" => st.ReversalBlue,
                 _ => v
             };
             row.ForceSyncValue(clamped);
@@ -465,20 +531,26 @@ public partial class MainWindow : Window
         {
             ImportOverlay.Visibility = Visibility.Collapsed;
             EmptyStateOverlay.Visibility = s.HasProject ? Visibility.Collapsed : Visibility.Visible;
-            SamplingHintPill.Visibility = s.HasProject && s.HasImage && s.Sampling
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            bool isRegionSampling = s.HasProject && s.HasImage && (s.Sampling || s.WhitePointSampling);
+            SamplingHintPill.Visibility = isRegionSampling ? Visibility.Visible : Visibility.Collapsed;
+            if (isRegionSampling)
+                SamplingHintText.Text = s.WhitePointSampling ? "拖动框选白色区域" : "拖动框选未曝光片基";
         }
     }
 
     private void UpdateToolbarAndMenus(WinUIStateSnapshot s)
     {
         bool editorVisible = s.HasProject && !s.IsImporting;
+        bool isReversal = string.Equals(s.FilmType, "reversal", StringComparison.OrdinalIgnoreCase);
         ToolbarActionsPanel.Visibility = editorVisible ? Visibility.Visible : Visibility.Collapsed;
         TopRollTitlePanel.Visibility = editorVisible ? Visibility.Visible : Visibility.Collapsed;
         if (editorVisible)
         {
             RollTitleText.Text = s.RollName;
+            FilmTypeBadgeText.Text = isReversal ? "反转片" : "负片";
+            FilmTypeBadgeBtn.IsEnabled = !s.IsExporting && !s.IsLoading && !s.IsCropping && !s.IsAutoCropping;
+            FilmTypeNegativeItem.IsChecked = !isReversal;
+            FilmTypeReversalItem.IsChecked = isReversal;
             RevealFolderBtn.IsEnabled = !string.IsNullOrEmpty(s.FolderPath);
         }
 
@@ -491,7 +563,8 @@ public partial class MainWindow : Window
             UpdateAvailableBtn.ToolTip = $"发现可用更新 v{s.AvailableUpdateVersion}，点击下载";
         }
 
-        SprocketBtn.IsEnabled = s.HasProject && !s.IsLoading && !s.IsExporting && !s.IsCropping && !s.IsAutoCropping;
+        SprocketBtn.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
+        SprocketBtn.IsEnabled = !isReversal && s.HasProject && !s.IsLoading && !s.IsExporting && !s.IsCropping && !s.IsAutoCropping;
         SprocketBtn.SetResourceReference(ForegroundProperty,
             s.SprocketWhiteningEnabled ? "AccentBrush" : "PrimaryTextBrush");
 
@@ -500,10 +573,22 @@ public partial class MainWindow : Window
             ? (string.IsNullOrWhiteSpace(s.AutoCropProgressText) ? "裁剪分析中…" : s.AutoCropProgressText)
             : "自动裁剪";
 
-        RollTimingBtn.IsEnabled = s.HasFilmBase ? s.CanStartRollTiming : s.CanOpenRollTiming;
+        RollTimingBtn.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
+        RollTimingBtn.IsEnabled = !isReversal && (s.HasFilmBase ? s.CanStartRollTiming : s.CanOpenRollTiming);
         RollTimingBtnLabel.Text = s.IsAnalyzingRollTiming ? "色罩分析中…" : "色罩分析";
 
+        ReversalAutoWhiteBtn.Visibility = isReversal ? Visibility.Visible : Visibility.Collapsed;
+        ReversalAutoWhiteBtn.IsEnabled = isReversal && s.CanOpenReversalAutoWhite;
+        ReversalAutoWhiteBtnLabel.Text = s.IsAnalyzingReversalAutoWhite ? "白色对齐中…" : "白色对齐";
+
+        ReversalAutoExposureBtn.Visibility = isReversal ? Visibility.Visible : Visibility.Collapsed;
+        ReversalAutoExposureBtn.IsEnabled = isReversal && s.CanOpenReversalAutoExposure;
+        ReversalAutoExposureBtnLabel.Text = s.IsAnalyzingReversalAutoExposure ? "自动曝光中…" : "自动曝光";
+
         ResetBtn.IsEnabled = s.CanAdjustColors;
+        ResetBtn.ToolTip = isReversal
+            ? "重置当前照片的曝光、调色与反差 · 可撤销"
+            : "重置当前照片的 Timing、Contrast 与 Cineon Log LUT · 可撤销";
 
         int selCount = s.SelectedFrameIds.Count;
         int totalCount = s.Frames.Count;
@@ -650,31 +735,58 @@ public partial class MainWindow : Window
     private void UpdateInspector(WinUIStateSnapshot s)
     {
         bool projectOpen = s.HasProject && !s.IsImporting;
+        bool isReversal = string.Equals(s.FilmType, "reversal", StringComparison.OrdinalIgnoreCase);
 
         ManageMatrixBtn.IsEnabled = true;
+        ManageDensityMatrixItem.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
 
         var cmosItems = s.CmosOptions.Select(o => new MatrixComboItem(o)).ToList();
         CMOSMatrixCombo.ItemsSource = cmosItems;
         CMOSMatrixCombo.SelectedItem = cmosItems.FirstOrDefault(i => i.Id == s.CmosMatrixId);
         CMOSMatrixCombo.IsEnabled = projectOpen && !s.IsCropping;
 
+        DensityMatrixRow.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
         var densityItems = s.DensityOptions.Select(o => new MatrixComboItem(o)).ToList();
         DensityMatrixCombo.ItemsSource = densityItems;
         DensityMatrixCombo.SelectedItem = densityItems.FirstOrDefault(i => i.Id == s.DensityMatrixId);
-        DensityMatrixCombo.IsEnabled = projectOpen && !s.IsCropping;
+        DensityMatrixCombo.IsEnabled = !isReversal && projectOpen && !s.IsCropping;
+
+        NegativeCalibrationSection.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
+        ReversalCalibrationSection.Visibility = isReversal ? Visibility.Visible : Visibility.Collapsed;
 
         FilmBaseSampleBtn.IsEnabled = s.HasProject && s.HasImage && !s.IsCropping && !s.IsImporting;
         FilmBaseSampleBtnText.Text = s.Sampling ? "取消框选" : "框选片基";
         FilmBaseSampleBtn.SetResourceReference(ForegroundProperty,
             s.Sampling ? "AccentBrush" : "PrimaryTextBrush");
 
+        ReversalBorderBtn.IsEnabled = s.HasProject && s.HasImage && !s.IsCropping && !s.IsImporting && !s.IsAnalyzingReversalAutoWhite;
+        ReversalBorderBtnText.Text = s.Sampling ? "取消框选" : "框选片基";
+        ReversalBorderCheckIcon.Visibility = s.HasReversalBorder && !s.Sampling ? Visibility.Visible : Visibility.Collapsed;
+        ReversalBorderBtn.SetResourceReference(ForegroundProperty,
+            s.Sampling ? "AccentBrush" : "PrimaryTextBrush");
+
+        ReversalWhitePointBtn.IsEnabled = s.CanSampleWhitePoint;
+        ReversalWhitePointBtnText.Text = s.WhitePointSampling ? "取消框选" : "框选白色";
+        ReversalWhiteCheckIcon.Visibility = s.HasReversalRollNeutral && !s.WhitePointSampling ? Visibility.Visible : Visibility.Collapsed;
+        ReversalWhitePointBtn.SetResourceReference(ForegroundProperty,
+            s.WhitePointSampling ? "AccentBrush" : "PrimaryTextBrush");
+
         ColorTimingSection.IsEnabled = s.CanAdjustColors;
+        TimingSectionTitle.Text = isReversal ? "曝光与调色" : "TIMING";
+
+        ContrastSectionDivider.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
+        ContrastSection.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
         ContrastSection.IsEnabled = s.CanAdjustColors;
+        LutSectionDivider.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
+        LutSection.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
         LutSection.IsEnabled = s.CanAdjustColors;
 
         bool isRgb = string.Equals(s.TimingMode, "rgb", StringComparison.OrdinalIgnoreCase);
-        SimpleTimingPanel.Visibility = isRgb ? Visibility.Collapsed : Visibility.Visible;
-        RgbTimingPanel.Visibility = isRgb ? Visibility.Visible : Visibility.Collapsed;
+        SimpleTimingPanel.Visibility = (!isReversal && !isRgb) ? Visibility.Visible : Visibility.Collapsed;
+        RgbTimingPanel.Visibility = (!isReversal && isRgb) ? Visibility.Visible : Visibility.Collapsed;
+        ReversalSimpleTimingPanel.Visibility = (isReversal && !isRgb) ? Visibility.Visible : Visibility.Collapsed;
+        ReversalRgbTimingPanel.Visibility = (isReversal && isRgb) ? Visibility.Visible : Visibility.Collapsed;
+        ReversalContrastGammaPanel.Visibility = isReversal ? Visibility.Visible : Visibility.Collapsed;
 
         SimpleModeBtn.SetResourceReference(BackgroundProperty, isRgb ? "SecondaryPanelBrush" : "GoldPillBrush");
         SimpleModeBtn.SetResourceReference(ForegroundProperty, isRgb ? "SecondaryTextBrush" : "GoldPillTextBrush");
@@ -700,6 +812,17 @@ public partial class MainWindow : Window
         ContrastRedRow.SetModelValue(s.ContrastRed);
         ContrastGreenRow.SetModelValue(s.ContrastGreen);
         ContrastBlueRow.SetModelValue(s.ContrastBlue);
+
+        RevSimpleExposureRow.SetModelValue(s.ReversalSimpleExposure);
+        RevSimpleTempRow.SetModelValue(s.ReversalSimpleTemperature);
+        RevSimpleTintRow.SetModelValue(s.ReversalSimpleTint);
+
+        RevExposureRow.SetModelValue(s.ReversalExposure);
+        RevRedRow.SetModelValue(s.ReversalRed);
+        RevGreenRow.SetModelValue(s.ReversalGreen);
+        RevBlueRow.SetModelValue(s.ReversalBlue);
+        RevContrastRow.SetModelValue(s.ReversalContrast);
+        RevGammaViewRow.SetModelValue(s.ReversalGammaView);
 
         for (int i = 0; i < LutCombo.Items.Count; i++)
         {
@@ -800,7 +923,7 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    RenameRollDialog.ShowPrompt(this, _vm, "", s.FolderPath);
+                    RenameRollDialog.ShowPrompt(this, _vm, "", s.FolderPath, currentFilmType: s.FilmType, isCurrentRoll: true);
                 }
                 finally
                 {
@@ -809,20 +932,26 @@ public partial class MainWindow : Window
             });
         }
 
-        bool wantRollTimingModal = s.ShowMissingFilmBaseDialog || s.ShowRollTimingConfirmation || s.ShowRollTimingDialog;
+        bool wantRollTimingModal = RollTimingWindow.AnyRollModalActive(s);
         if (wantRollTimingModal && !_rollTimingModalOpen && !_modalDialogOpen)
         {
             _rollTimingModalOpen = true;
             Dispatcher.BeginInvoke(() =>
             {
+                bool openAutoCrop = false;
                 try
                 {
                     var win = new RollTimingWindow(_vm) { Owner = this };
                     win.ShowDialog();
+                    openAutoCrop = win.OpenAutoCropAfterClose;
                 }
                 finally
                 {
                     _rollTimingModalOpen = false;
+                }
+                if (openAutoCrop)
+                {
+                    AutoCropBtn_Click(this, new RoutedEventArgs());
                 }
             });
         }
@@ -1106,6 +1235,42 @@ public partial class MainWindow : Window
     private void RollTimingBtn_Click(object sender, RoutedEventArgs e) =>
         _vm.Dispatch(new { action = "openRollTimingFlow" });
 
+    private void ReversalAutoWhiteBtn_Click(object sender, RoutedEventArgs e) =>
+        _vm.Dispatch(new { action = "requestReversalAutoWhite" });
+
+    private void ReversalAutoExposureBtn_Click(object sender, RoutedEventArgs e) =>
+        _vm.Dispatch(new { action = "requestReversalAutoExposure" });
+
+    private void FilmTypeBadgeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        FilmTypeContextMenu.PlacementTarget = FilmTypeBadgeBtn;
+        FilmTypeContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        FilmTypeContextMenu.IsOpen = true;
+    }
+
+    private void SwitchToNegative_Click(object sender, RoutedEventArgs e) => RequestSwitchFilmType("negative");
+    private void SwitchToReversal_Click(object sender, RoutedEventArgs e) => RequestSwitchFilmType("reversal");
+
+    private void RequestSwitchFilmType(string newType)
+    {
+        var s = _vm.State;
+        if (!s.HasProject || string.Equals(s.FilmType, newType, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (s.IsExporting || s.IsLoading || s.IsCropping || s.IsAutoCropping)
+            return;
+        if (s.HasCalibrationOrEdits)
+        {
+            var confirm = WpfMessageBox.Show(this,
+                "将重置所有照片，是否切换？",
+                "切换胶片类型",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes)
+                return;
+        }
+        _vm.Dispatch(new { action = "setFilmType", stringValue = newType });
+    }
+
     private void ExportToolbarBtn_Click(object sender, RoutedEventArgs e)
     {
         ExportToolbarMenu.PlacementTarget = ExportToolbarBtn;
@@ -1318,7 +1483,7 @@ public partial class MainWindow : Window
         _modalDialogOpen = true;
         try
         {
-            RenameRollDialog.ShowPrompt(this, _vm, dto.Name ?? "", dto.Path);
+            RenameRollDialog.ShowPrompt(this, _vm, dto.Name ?? "", dto.Path, isCurrentRoll: false);
         }
         finally
         {
@@ -1374,6 +1539,9 @@ public partial class MainWindow : Window
     private void FilmBaseSampleBtn_Click(object sender, RoutedEventArgs e) =>
         _vm.Dispatch(new { action = "setSampling", boolValue = !_vm.State.Sampling });
 
+    private void ReversalWhitePointBtn_Click(object sender, RoutedEventArgs e) =>
+        _vm.Dispatch(new { action = "setWhitePointSampling", boolValue = !_vm.State.WhitePointSampling });
+
     private void SimpleModeBtn_Click(object sender, RoutedEventArgs e) =>
         _vm.Dispatch(new { action = "setTimingMode", stringValue = "simple" });
 
@@ -1400,7 +1568,8 @@ public partial class MainWindow : Window
         _modalDialogOpen = true;
         try
         {
-            RenameRollDialog.ShowPrompt(this, _vm, current, folder, folderLeaf);
+            RenameRollDialog.ShowPrompt(this, _vm, current, folder, folderLeaf,
+                currentFilmType: _vm.State.FilmType, isCurrentRoll: true);
         }
         finally
         {
@@ -1468,6 +1637,16 @@ public partial class MainWindow : Window
             {
                 switch (mi.Name)
                 {
+                    case "CtxToggleExclude":
+                        mi.Tag = item;
+                        mi.IsEnabled = s.CanToggleExclusion;
+                        var targetIds = (item != null && !s.SelectedFrameIds.Contains(item.Id))
+                            ? new[] { item.Id }
+                            : s.SelectedFrameIds.ToArray();
+                        var targetFrames = s.Frames.Where(f => targetIds.Contains(f.Id)).ToList();
+                        bool allExcluded = targetFrames.Count > 0 && targetFrames.All(f => f.IsExcluded);
+                        mi.Header = allExcluded ? "取消排除" : "排除照片";
+                        break;
                     case "CtxRelocate":
                         mi.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
                         mi.Tag = item;
@@ -1507,6 +1686,14 @@ public partial class MainWindow : Window
                 sep.Visibility = missing ? Visibility.Collapsed : Visibility.Visible;
             }
         }
+    }
+
+    private void ToggleExclusion_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: FrameThumbnailItem item })
+            _vm.Dispatch(new { action = "toggleExclusion", frameID = item.Id });
+        else
+            _vm.Dispatch(new { action = "toggleExclusion" });
     }
 
     private void RelocateFrame_Click(object sender, RoutedEventArgs e)
@@ -1617,16 +1804,20 @@ public partial class MainWindow : Window
     {
         int totalTargets = Math.Max(0, s.SelectedFrameIds.Count - 1);
         string srcName = s.ActiveFilename ?? "当前照片";
+        bool isReversal = string.Equals(s.FilmType, "reversal", StringComparison.OrdinalIgnoreCase);
         SyncSourceLabel.Text = $"将“{srcName}”的所选设置同步到其余 {totalTargets} 张已选照片：";
         bool hasBase = s.HasFilmBase;
+        SyncTimingCheck.Content = isReversal ? "曝光与调色" : "Color Timing";
+        SyncContrastCheck.Content = isReversal ? "反差" : "RGB Contrast";
+        SyncLutCheck.Visibility = isReversal ? Visibility.Collapsed : Visibility.Visible;
         SyncTimingCheck.IsEnabled = hasBase;
         SyncContrastCheck.IsEnabled = hasBase;
-        SyncLutCheck.IsEnabled = hasBase;
+        SyncLutCheck.IsEnabled = hasBase && !isReversal;
         SyncTimingCheck.IsChecked = hasBase && _syncTiming;
         SyncContrastCheck.IsChecked = hasBase && _syncContrast;
-        SyncLutCheck.IsChecked = hasBase && _syncLut;
+        SyncLutCheck.IsChecked = hasBase && !isReversal && _syncLut;
         SyncCropCheck.IsChecked = _syncCrop;
-        bool any = (hasBase && (_syncTiming || _syncContrast || _syncLut)) || _syncCrop;
+        bool any = (hasBase && (_syncTiming || _syncContrast || (!isReversal && _syncLut))) || _syncCrop;
         SyncApplyBtn.Content = $"应用到 {totalTargets} 张";
         SyncApplyBtn.IsEnabled = any && totalTargets > 0;
     }
@@ -1634,15 +1825,16 @@ public partial class MainWindow : Window
     private void SyncOptionCheck_Click(object sender, RoutedEventArgs e)
     {
         bool hasBase = _vm.State.HasFilmBase;
+        bool isReversal = string.Equals(_vm.State.FilmType, "reversal", StringComparison.OrdinalIgnoreCase);
         if (hasBase)
         {
             _syncTiming = SyncTimingCheck.IsChecked == true;
             _syncContrast = SyncContrastCheck.IsChecked == true;
-            _syncLut = SyncLutCheck.IsChecked == true;
+            if (!isReversal) _syncLut = SyncLutCheck.IsChecked == true;
         }
         _syncCrop = SyncCropCheck.IsChecked == true;
         int totalTargets = Math.Max(0, _vm.State.SelectedFrameIds.Count - 1);
-        bool any = (hasBase && (_syncTiming || _syncContrast || _syncLut)) || _syncCrop;
+        bool any = (hasBase && (_syncTiming || _syncContrast || (!isReversal && _syncLut))) || _syncCrop;
         SyncApplyBtn.IsEnabled = any && totalTargets > 0;
     }
 
@@ -1652,12 +1844,13 @@ public partial class MainWindow : Window
     {
         SyncPopup.IsOpen = false;
         bool hasBase = _vm.State.HasFilmBase;
+        bool isReversal = string.Equals(_vm.State.FilmType, "reversal", StringComparison.OrdinalIgnoreCase);
         _vm.Dispatch(new
         {
             action = "syncSettings",
             timing = hasBase && _syncTiming,
             contrast = hasBase && _syncContrast,
-            lut = hasBase && _syncLut,
+            lut = hasBase && !isReversal && _syncLut,
             crop = _syncCrop
         });
     }

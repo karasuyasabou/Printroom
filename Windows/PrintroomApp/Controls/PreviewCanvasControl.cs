@@ -38,6 +38,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
     private static readonly MediaCursor NeutralCursor = BuildNeutralCursor();
 
     public event Action<int, int, int, int>? FilmBaseSelected;
+    public event Action<int, int, int, int>? WhitePointSelected;
     public event Action<int, int>? NeutralPicked;
     public event Action<int, int>? HistogramProbed;
     public event Action? HistogramProbeCleared;
@@ -88,7 +89,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
         _state = state;
         _bitmap = bitmap;
 
-        if (!state.Sampling)
+        if (!state.Sampling && !state.WhitePointSampling)
             _selectionRect = null;
 
         if (transitionActive)
@@ -333,9 +334,10 @@ public sealed class PreviewCanvasControl : FrameworkElement
         if (!bounds.Contains(p) || _bitmap == null || _state.CropTransitionSizeWidth != null) return;
         Focus();
 
-        if ((_state.Sampling || _state.IsCropping) && !_state.HasImage) return;
+        bool isRegionSampling = _state.Sampling || _state.WhitePointSampling;
+        if ((isRegionSampling || _state.IsCropping) && !_state.HasImage) return;
 
-        if (!_state.Sampling && !_state.NeutralPicking && !_state.IsCropping && e.ClickCount == 2)
+        if (!isRegionSampling && !_state.NeutralPicking && !_state.IsCropping && e.ClickCount == 2)
         {
             if (IsFitZoom) SetActualPixelsZoom();
             else SetFitZoom();
@@ -343,7 +345,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
             return;
         }
 
-        if ((_state.Sampling || _state.NeutralPicking) && !ImageRect.Contains(p)) return;
+        if ((isRegionSampling || _state.NeutralPicking) && !ImageRect.Contains(p)) return;
 
         _startPoint = p;
         _previousPoint = p;
@@ -369,7 +371,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
             };
         }
 
-        if (_state.Sampling)
+        if (_state.Sampling || _state.WhitePointSampling)
             _selectionRect = new Rect(p, new System.Windows.Size(0, 0));
 
         RefreshCursor(p);
@@ -398,12 +400,13 @@ public sealed class PreviewCanvasControl : FrameworkElement
             return;
         }
 
+        bool isRegionSampling = _state.Sampling || _state.WhitePointSampling;
         if (_cropHandle is { } handle)
         {
             UpdateCropGesture(p, handle);
             RefreshCursor(p);
         }
-        else if (_state.Sampling)
+        else if (isRegionSampling)
         {
             var s = _startPoint.Value;
             var raw = new Rect(Math.Min(s.X, p.X), Math.Min(s.Y, p.Y), Math.Abs(s.X - p.X), Math.Abs(s.Y - p.Y));
@@ -420,7 +423,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
         }
 
         _previousPoint = p;
-        if (!_state.Sampling) ConstrainPan();
+        if (!isRegionSampling) ConstrainPan();
         InvalidateVisual();
     }
 
@@ -439,7 +442,8 @@ public sealed class PreviewCanvasControl : FrameworkElement
 
         if (startCopy == null || _state.CropTransitionSizeWidth != null || _state.SourceWidth <= 0 || _state.SourceHeight <= 0)
             return;
-        if ((_state.Sampling || _state.IsCropping) && !_state.HasImage) return;
+        bool isRegionSampling = _state.Sampling || _state.WhitePointSampling;
+        if ((isRegionSampling || _state.IsCropping) && !_state.HasImage) return;
 
         if (cropActive)
         {
@@ -470,7 +474,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
             (q.X - img.Left) / img.Width * ds.Width,
             (q.Y - img.Top) / img.Height * ds.Height);
 
-        if (_state.Sampling && selCopy is { } sel && !sel.IsEmpty && sel.Width > 1 && sel.Height > 1)
+        if (isRegionSampling && selCopy is { } sel && !sel.IsEmpty && sel.Width > 1 && sel.Height > 1)
         {
             var a = ToDisplay(new MediaPoint(sel.Left, sel.Top));
             var b = ToDisplay(new MediaPoint(sel.Right, sel.Bottom));
@@ -479,7 +483,12 @@ public sealed class PreviewCanvasControl : FrameworkElement
             int right = Math.Min(_state.DisplayWidth, (int)Math.Ceiling(b.X));
             int bottom = Math.Min(_state.DisplayHeight, (int)Math.Ceiling(b.Y));
             if (right > x && bottom > y)
-                FilmBaseSelected?.Invoke(x, y, right - x, bottom - y);
+            {
+                if (_state.WhitePointSampling)
+                    WhitePointSelected?.Invoke(x, y, right - x, bottom - y);
+                else
+                    FilmBaseSelected?.Invoke(x, y, right - x, bottom - y);
+            }
         }
         else if (_state.NeutralPicking && _state.CanPickNeutral && img.Contains(p))
         {
@@ -537,7 +546,7 @@ public sealed class PreviewCanvasControl : FrameworkElement
         {
             var p = e.GetPosition(this);
             var bounds = new Rect(0, 0, ActualWidth, ActualHeight);
-            if (!bounds.Contains(p) || _bitmap == null || _state.CropTransitionSizeWidth != null || _state.Sampling || _state.NeutralPicking)
+            if (!bounds.Contains(p) || _bitmap == null || _state.CropTransitionSizeWidth != null || _state.Sampling || _state.WhitePointSampling || _state.NeutralPicking)
                 return;
             CancelGesture();
             _startPoint = p;
@@ -592,12 +601,12 @@ public sealed class PreviewCanvasControl : FrameworkElement
             Cursor = MediaCursors.Arrow;
             return;
         }
-        if ((_state.Sampling || _state.IsCropping) && !_state.HasImage)
+        if ((_state.Sampling || _state.WhitePointSampling || _state.IsCropping) && !_state.HasImage)
         {
             Cursor = MediaCursors.Arrow;
             return;
         }
-        if (_state.Sampling) { Cursor = MediaCursors.Cross; return; }
+        if (_state.Sampling || _state.WhitePointSampling) { Cursor = MediaCursors.Cross; return; }
         if (_state.NeutralPicking) { Cursor = NeutralCursor; return; }
         if (_state.IsCropping && _cropHandle is { IsRotate: true })
         {

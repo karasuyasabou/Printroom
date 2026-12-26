@@ -191,4 +191,95 @@ public class BridgeIntegrationTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void PerFrameExclusionAndReversalWorkflowEndToEnd()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "printroom-win-rev-" + Guid.NewGuid().ToString("N"));
+        string exportDir = Path.Combine(root, "exports");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(exportDir);
+
+        try
+        {
+            for (int i = 1; i <= 3; i++)
+            {
+                WriteTest16BitRgbTiff(Path.Combine(root, $"slide_{i:D2}.tiff"), 96, 64,
+                    (ushort)(1500 + i * 200), (ushort)(1400 + i * 200), (ushort)(1300 + i * 200));
+            }
+
+            using var bridge = new NativeBridge();
+            ulong rev = 0;
+            var state = bridge.PollState(0) ?? throw new InvalidOperationException("Initial state null");
+            rev = state.Revision;
+
+            using var openReply = bridge.Dispatch(new { action = "openFolder", path = root });
+            Assert.True(openReply.RootElement.GetProperty("ok").GetBoolean());
+            Assert.True(WaitUntil(bridge, ref rev, ref state,
+                s => !s.IsImporting && s.HasProject && s.Frames.Count == 3 && s.HasImage));
+
+            // 1. Test per-frame exclusion + undo/redo
+            string frame2Id = state.Frames[1].Id;
+            bridge.Dispatch(new { action = "toggleExclusion", frameID = frame2Id });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => s.Frames[1].IsExcluded && s.CanUndo));
+            bridge.Dispatch(new { action = "undo" });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => !s.Frames[1].IsExcluded && s.CanRedo));
+            bridge.Dispatch(new { action = "redo" });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => s.Frames[1].IsExcluded));
+
+            // 2. Switch to reversal film
+            bridge.Dispatch(new { action = "setFilmType", stringValue = "reversal" });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => s.FilmType == "reversal" && !s.HasFilmBase && !s.IsRendering));
+
+            // 3. Border calibration + White point calibration
+            // In WriteTest16BitRgbTiff, outer border is bright (48000,32000,22000) and inner area is dark (~1700),
+            // so sample inner dark area as reversal border (D_border) and outer bright area as white point (D_min).
+            bridge.Dispatch(new { action = "setSampling", boolValue = true });
+            bridge.Dispatch(new { action = "sampleDisplayedBase", x = 20, y = 20, width = 16, height = 16 });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => s.HasReversalBorder && !s.HasFilmBase && !s.IsRendering),
+                $"Border sample failed: err={state.ErrorMessage}");
+
+            bridge.Dispatch(new { action = "setWhitePointSampling", boolValue = true });
+            bridge.Dispatch(new { action = "sampleDisplayedWhitePoint", x = 0, y = 0, width = 6, height = 16 });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => s.HasReversalRollNeutral && s.HasFilmBase && s.CanAdjustColors),
+                $"White point sample failed: err={state.ErrorMessage}");
+
+            // 4. Reversal adjustments, gammaView, density histogram domainMax=4.0
+            bridge.Dispatch(new { action = "setHistogramStage", intValue = 6 });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => s.Histogram != null && s.Histogram.Stage == 6 && Math.Abs(s.Histogram.DomainMax - 4.0f) < 0.01f));
+
+            bridge.Dispatch(new { action = "setReversalTiming", channel = "exposure", doubleValue = 0.25 });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => Math.Abs(s.ReversalExposure - 0.25f) < 0.01f));
+
+            bridge.Dispatch(new { action = "setReversalContrast", doubleValue = 1.25 });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => Math.Abs(s.ReversalContrast - 1.25f) < 0.01f));
+
+            bridge.Dispatch(new { action = "setReversalGammaView", doubleValue = 1.35 });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => Math.Abs(s.ReversalGammaView - 1.35f) < 0.01f));
+
+            // 5. Export all frames -> should skip excluded frame 2 and preserve numbering (01 and 03)
+            bridge.Dispatch(new
+            {
+                action = "startExport",
+                allFrames = true,
+                path = exportDir,
+                filenamePrefix = "SlideRoll",
+                format = "jpeg",
+                profile = "sRGB",
+                compression = "none",
+                applyCrop = false,
+                overwriteExisting = true
+            });
+            Assert.True(WaitUntil(bridge, ref rev, ref state, s => !s.IsExporting && s.ExportFinished, timeoutMs: 30000),
+                $"Reversal export failed: {state.ExportResultMessage} / {state.ExportResultDetail}");
+            Assert.Contains("导出成功 · 2 张", state.ExportResultMessage ?? "");
+            Assert.True(File.Exists(Path.Combine(exportDir, "SlideRoll-01.jpg")));
+            Assert.False(File.Exists(Path.Combine(exportDir, "SlideRoll-02.jpg")));
+            Assert.True(File.Exists(Path.Combine(exportDir, "SlideRoll-03.jpg")));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
 }

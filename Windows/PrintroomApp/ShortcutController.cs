@@ -191,6 +191,7 @@ public sealed class ShortcutController : IDisposable
             if (!e.IsRepeat)
             {
                 if (!contrast && s.TimingMode != "rgb" && adjKey is "z" or "c") return;
+                if (string.Equals(s.FilmType, "reversal", StringComparison.OrdinalIgnoreCase) && contrast && adjKey is not ("w" or "s")) return;
                 StopHeldAdjustment();
                 _vm.Dispatch(new { action = "beginAdjustment" });
                 _heldKey = adjKey;
@@ -210,9 +211,19 @@ public sealed class ShortcutController : IDisposable
         StopHeldAdjustment();
         if (mods != ModifierKeys.None) return;
 
-        if (key == Key.Escape && (s.NeutralPicking || s.IsNeutralSampling))
+        if (key == Key.Escape && (s.NeutralPicking || s.IsNeutralSampling || s.WhitePointSampling || s.Sampling || s.IsAnalyzingReversalAutoWhite || s.IsAnalyzingReversalAutoExposure))
         {
             _vm.Dispatch(new { action = "cancelNeutralPicker" });
+            if (s.WhitePointSampling) _vm.Dispatch(new { action = "setWhitePointSampling", boolValue = false });
+            if (s.Sampling) _vm.Dispatch(new { action = "setSampling", boolValue = false });
+            if (s.IsAnalyzingReversalAutoWhite) _vm.Dispatch(new { action = "cancelReversalAutoWhite" });
+            if (s.IsAnalyzingReversalAutoExposure) _vm.Dispatch(new { action = "cancelReversalAutoExposure" });
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.X && !e.IsRepeat)
+        {
+            _vm.Dispatch(new { action = "toggleExclusion" });
             e.Handled = true;
             return;
         }

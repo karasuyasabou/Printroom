@@ -16,6 +16,7 @@ public sealed class FrameThumbnailItem : INotifyPropertyChanged
 {
     private string _filename = "";
     private bool _isMissing;
+    private bool _isExcluded;
     private bool _needsReview;
     private bool _isActive;
     private bool _isSelected;
@@ -38,6 +39,14 @@ public sealed class FrameThumbnailItem : INotifyPropertyChanged
         get => _isMissing;
         set { if (_isMissing != value) { _isMissing = value; OnPropertyChanged(); OnPropertyChanged(nameof(TileOpacity)); } }
     }
+
+    public bool IsExcluded
+    {
+        get => _isExcluded;
+        set { if (_isExcluded != value) { _isExcluded = value; OnPropertyChanged(); OnPropertyChanged(nameof(ThumbnailImageOpacity)); } }
+    }
+
+    public double ThumbnailImageOpacity => IsExcluded ? 0.3 : 1.0;
 
     public bool NeedsReview
     {
@@ -203,6 +212,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 item.Index = i;
                 item.Filename = dto.Filename;
                 item.IsMissing = dto.IsMissing;
+                item.IsExcluded = dto.IsExcluded;
                 item.NeedsReview = dto.NeedsReview;
                 item.IsActive = dto.Id == s.ActiveFrameId;
                 item.IsSelected = selectedSet.Contains(dto.Id);
@@ -223,6 +233,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged, IDisposable
                 item.Index = i;
                 item.Filename = dto.Filename;
                 item.IsMissing = dto.IsMissing;
+                item.IsExcluded = dto.IsExcluded;
                 item.NeedsReview = dto.NeedsReview;
                 item.IsActive = dto.Id == s.ActiveFrameId;
                 item.IsSelected = selectedSet.Contains(dto.Id);

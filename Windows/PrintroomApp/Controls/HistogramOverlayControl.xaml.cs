@@ -16,10 +16,13 @@ namespace PrintroomApp.Controls;
 public partial class HistogramOverlayControl : System.Windows.Controls.UserControl
 {
     private static readonly int[] DensityRefs = [95, 470, 685];
+    private const double ReversalMidGrayDensity = 1.05;
+    private const double ReversalHistogramMaxDensity = 4.0;
     private bool _expanded = LoadExpandedState();
     private WinHistogramDto? _histogram;
     private float[]? _probe;
     private int _selectedStage = 7;
+    private bool _isReversal;
 
     public event Action<int>? StageChanged;
 
@@ -63,6 +66,7 @@ public partial class HistogramOverlayControl : System.Windows.Controls.UserContr
     public void Update(WinUIStateSnapshot state)
     {
         _selectedStage = state.HistogramStage;
+        _isReversal = string.Equals(state.FilmType, "reversal", StringComparison.OrdinalIgnoreCase);
         _histogram = state.Histogram;
         _probe = state.HistogramProbe;
         UpdateStageButtons();
@@ -120,11 +124,22 @@ public partial class HistogramOverlayControl : System.Windows.Controls.UserContr
         double w = PlotCanvas.Width;
         double h = PlotCanvas.Height;
         bool usesDensity = _selectedStage == 6;
+        bool isReversalDensity = _isReversal && usesDensity;
 
         var primaryBrush = TryFindResource("PrimaryTextBrush") as SolidColorBrush ?? new SolidColorBrush(Colors.White);
         var refBrush = new SolidColorBrush(MediaColor.FromArgb(38, primaryBrush.Color.R, primaryBrush.Color.G, primaryBrush.Color.B));
 
-        if (usesDensity)
+        if (isReversalDensity)
+        {
+            var revRefBrush = new SolidColorBrush(MediaColor.FromArgb(56, primaryBrush.Color.R, primaryBrush.Color.G, primaryBrush.Color.B));
+            double x = ReversalMidGrayDensity / ReversalHistogramMaxDensity * w;
+            PlotCanvas.Children.Add(new Line
+            {
+                X1 = x, Y1 = 0, X2 = x, Y2 = h,
+                Stroke = revRefBrush, StrokeThickness = 0.7
+            });
+        }
+        else if (usesDensity)
         {
             foreach (int cv in DensityRefs)
             {
@@ -137,7 +152,7 @@ public partial class HistogramOverlayControl : System.Windows.Controls.UserContr
             }
         }
 
-        DrawAxis(usesDensity, primaryBrush);
+        DrawAxis(usesDensity, isReversalDensity, primaryBrush);
 
         if (_histogram == null || _histogram.BinsR.Length < 2) return;
 
@@ -177,10 +192,11 @@ public partial class HistogramOverlayControl : System.Windows.Controls.UserContr
 
         if (_probe is { Length: 3 })
         {
+            double domain = Math.Max(1e-6, _histogram.DomainMax > 0 ? _histogram.DomainMax : 1.0);
             var ringStroke = new SolidColorBrush(MediaColor.FromArgb(166, primaryBrush.Color.R, primaryBrush.Color.G, primaryBrush.Color.B));
             for (int c = 0; c < 3; c++)
             {
-                double pos = Math.Clamp(_probe[c], 0f, 1f);
+                double pos = Math.Clamp(_probe[c] / domain, 0.0, 1.0);
                 var bins = channels[c];
                 double binPos = pos * (bins.Length - 1);
                 int left = (int)binPos;
@@ -213,19 +229,29 @@ public partial class HistogramOverlayControl : System.Windows.Controls.UserContr
         }
     }
 
-    private void DrawAxis(bool usesDensity, SolidColorBrush primaryBrush)
+    private void DrawAxis(bool usesDensity, bool isReversalDensity, SolidColorBrush primaryBrush)
     {
         double w = AxisCanvas.Width;
         var labelBrush = new SolidColorBrush(MediaColor.FromArgb(140, primaryBrush.Color.R, primaryBrush.Color.G, primaryBrush.Color.B));
         var tickBrush = new SolidColorBrush(MediaColor.FromArgb(90, primaryBrush.Color.R, primaryBrush.Color.G, primaryBrush.Color.B));
 
-        AddAxisText("0", 0, labelBrush, System.Windows.HorizontalAlignment.Left);
-        AddAxisText(usesDensity ? "1024 CV" : "1", w, labelBrush, System.Windows.HorizontalAlignment.Right);
-        if (usesDensity)
+        if (isReversalDensity)
         {
-            foreach (int cv in DensityRefs)
+            AddAxisText("0.0 D", 0, labelBrush, System.Windows.HorizontalAlignment.Left);
+            AddAxisText("4.0 D", w, labelBrush, System.Windows.HorizontalAlignment.Right);
+            var midBrush = new SolidColorBrush(MediaColor.FromArgb(115, primaryBrush.Color.R, primaryBrush.Color.G, primaryBrush.Color.B));
+            AddAxisText("1.05", ReversalMidGrayDensity / ReversalHistogramMaxDensity * w, midBrush, System.Windows.HorizontalAlignment.Center);
+        }
+        else
+        {
+            AddAxisText("0", 0, labelBrush, System.Windows.HorizontalAlignment.Left);
+            AddAxisText(usesDensity ? "1024 CV" : "1", w, labelBrush, System.Windows.HorizontalAlignment.Right);
+            if (usesDensity)
             {
-                AddAxisText(cv.ToString(), cv / 1024.0 * w, tickBrush, System.Windows.HorizontalAlignment.Center);
+                foreach (int cv in DensityRefs)
+                {
+                    AddAxisText(cv.ToString(), cv / 1024.0 * w, tickBrush, System.Windows.HorizontalAlignment.Center);
+                }
             }
         }
     }

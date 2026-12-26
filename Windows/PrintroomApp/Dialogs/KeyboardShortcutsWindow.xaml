@@ -147,6 +147,7 @@
                         <RowDefinition Height="26"/>
                         <RowDefinition Height="26"/>
                         <RowDefinition Height="26"/>
+                        <RowDefinition Height="26"/>
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="[ / ]" Style="{StaticResource KeyColStyle}"/>
                     <TextBlock Grid.Row="0" Grid.Column="1" Text="向左 / 向右旋转 90°" Style="{StaticResource DescColStyle}"/>
@@ -154,8 +155,10 @@
                     <TextBlock Grid.Row="1" Grid.Column="1" Text="按当前画面水平翻转" Style="{StaticResource DescColStyle}"/>
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="I" Style="{StaticResource KeyColStyle}"/>
                     <TextBlock Grid.Row="2" Grid.Column="1" Text="开启 / 取消 Final 中性点吸管" Style="{StaticResource DescColStyle}"/>
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Ctrl + Shift + E" Style="{StaticResource KeyColStyle}"/>
-                    <TextBlock Grid.Row="3" Grid.Column="1" Text="导出当前照片" Style="{StaticResource DescColStyle}"/>
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="X" Style="{StaticResource KeyColStyle}"/>
+                    <TextBlock Grid.Row="3" Grid.Column="1" Text="排除 / 取消排除所选照片" Style="{StaticResource DescColStyle}"/>
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Ctrl + Shift + E" Style="{StaticResource KeyColStyle}"/>
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="导出当前照片" Style="{StaticResource DescColStyle}"/>
                 </Grid>
 
             </StackPanel>

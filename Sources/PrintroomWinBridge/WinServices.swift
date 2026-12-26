@@ -25,6 +25,23 @@ extension SimpleTimingAxis {
   }
 }
 
+extension ReversalSimpleAxis {
+  public var title: String {
+    switch self {
+    case .exposure: return "曝光"
+    case .temperature: return "色温"
+    case .tint: return "色调"
+    }
+  }
+  public var help: String {
+    switch self {
+    case .exposure: return "曝光 · 暗 ↔ 亮 (D) · W / S"
+    case .temperature: return "色温 · 冷 ↔ 暖 (D) · Q / E"
+    case .tint: return "色调 · 绿 ↔ 洋红 (D) · A / D"
+    }
+  }
+}
+
 // MARK: - SourceStamp
 public struct SourceStamp: Equatable, Sendable {
   public let url: URL
@@ -66,10 +83,19 @@ public enum HistogramProbe {
     calibration: FilmCalibration,
     adjustments: FrameAdjustments,
     lut: CubeLUT,
-    stage: PipelineStage
+    stage: PipelineStage,
+    filmType: FilmType = .negative,
+    reversalCalibration: ReversalCalibration = .init(),
+    reversalAdjustments: ReversalFrameAdjustments = .init()
   ) throws -> SIMD3<Float> {
-    let output = try Pipeline.render(
-      samples, calibration: calibration, adjustments: adjustments, lut: lut, stage: stage)
+    let output: PixelBuffer
+    if filmType == .reversal {
+      output = try ReversalPipeline.render(
+        samples, calibration: reversalCalibration, adjustments: reversalAdjustments, stage: stage)
+    } else {
+      output = try Pipeline.render(
+        samples, calibration: calibration, adjustments: adjustments, lut: lut, stage: stage)
+    }
     var result = SIMD3<Float>(repeating: 0)
     for channel in 0..<3 {
       let values = output.pixels.map { $0[channel] }.sorted()
@@ -272,6 +298,45 @@ public actor WinImageService {
     return calibration
   }
 
+  public func sampleReversalBorder(
+    _ url: URL, rect: PixelRect, frameID: UUID, cmosMatrix: MatrixPreset = .identity,
+    existing: ReversalCalibration? = nil
+  ) throws -> ReversalCalibration {
+    try Task.checkCancellation()
+    let identity = try SourceStamp(url: url)
+    let metadata = try SourceImageIO.metadata(url: url)
+    let image = try SourceImageIO.readRegion(url: url, rect: rect)
+    let local = PixelRect(x: 0, y: 0, width: image.width, height: image.height)
+    try Task.checkCancellation()
+    var calibration = try ReversalPipeline.calibrateBorder(
+      image: image, rect: local, sourceFrameID: frameID, cmosMatrix: cmosMatrix, existing: existing)
+    calibration.selection = rect
+    calibration.sourceWidth = metadata.width
+    calibration.sourceHeight = metadata.height
+    try Task.checkCancellation()
+    guard identity == (try SourceStamp(url: url)) else {
+      throw PrintroomError.invalid("采样期间源图像已改变，请重新采样")
+    }
+    return calibration
+  }
+
+  public func sampleReversalWhitePoint(
+    _ url: URL, rect: PixelRect, existing: ReversalCalibration
+  ) throws -> ReversalCalibration {
+    try Task.checkCancellation()
+    let identity = try SourceStamp(url: url)
+    let image = try SourceImageIO.readRegion(url: url, rect: rect)
+    let local = PixelRect(x: 0, y: 0, width: image.width, height: image.height)
+    try Task.checkCancellation()
+    let calibration = try ReversalPipeline.calibrateWhitePoint(
+      image: image, rect: local, calibration: existing)
+    try Task.checkCancellation()
+    guard identity == (try SourceStamp(url: url)) else {
+      throw PrintroomError.invalid("采样期间源图像已改变，请重新采样")
+    }
+    return calibration
+  }
+
   private func previewEntry(_ url: URL, maxDimension: Int) throws -> Entry {
     try Task.checkCancellation()
     guard (1...4096).contains(maxDimension) else {
@@ -322,8 +387,11 @@ public actor WinImageService {
 public struct WinPreviewPresentationKey: Equatable, Sendable {
   public let source: SourceStamp
   public let frameID: UUID
+  public var filmType: FilmType = .negative
   public let calibration: FilmCalibration
+  public var reversalCalibration: ReversalCalibration = .init()
   public let adjustments: FrameAdjustments
+  public var reversalAdjustments: ReversalFrameAdjustments = .init()
   public let orientation: FrameOrientation
   public let crop: FrameCrop?
   public let stage: PipelineStage
@@ -422,7 +490,10 @@ public actor WinPreviewRenderService {
     histogramStage: PipelineStage? = nil,
     histogramCrop: FrameCrop? = nil,
     sprocketWhitening: SprocketWhiteningSettings = .init(),
-    protectedCrop: FrameCrop? = nil
+    protectedCrop: FrameCrop? = nil,
+    filmType: FilmType = .negative,
+    reversalCalibration: ReversalCalibration = .init(),
+    reversalAdjustments: ReversalFrameAdjustments = .init()
   ) throws -> WinRenderedPreview {
     try Task.checkCancellation()
     if pipeline !== assets.gpu || session == nil {
@@ -454,7 +525,7 @@ public actor WinPreviewRenderService {
     }
 
     let whitening: SprocketWhiteningContext?
-    if crop == nil, sprocketWhitening.enabled, calibration.isCalibrated, let protectedCrop {
+    if filmType == .negative, crop == nil, sprocketWhitening.enabled, calibration.isCalibrated, let protectedCrop {
       whitening = try SprocketWhiteningContext(
         settings: sprocketWhitening, protectedCrop: protectedCrop,
         sourceWidth: sourceWidth ?? input.width, sourceHeight: sourceHeight ?? input.height,
@@ -463,24 +534,35 @@ public actor WinPreviewRenderService {
       whitening = nil
     }
 
-    let output = original
-      ? prepared
-      : try session!.render(
-          prepared, calibration: calibration, adjustments: adjustments,
-          lut: assets.lut(for: adjustments.cineonLogLUT), stage: stage,
-          inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+    let output: PixelBuffer
+    if original {
+      output = prepared
+    } else if filmType == .reversal {
+      output = try session!.renderReversal(
+        prepared, calibration: reversalCalibration, adjustments: reversalAdjustments,
+        stage: stage, inputIdentity: preparedIdentity)
+    } else {
+      output = try session!.render(
+        prepared, calibration: calibration, adjustments: adjustments,
+        lut: assets.lut(for: adjustments.cineonLogLUT), stage: stage,
+        inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+    }
     try Task.checkCancellation()
     let oriented = crop == nil
       ? try orientation.transform(output, cancelled: { Task.isCancelled }) : output
     try Task.checkCancellation()
 
+    let isDensityStage = stage == .d0 || stage == .d1 || stage == .d2 || stage == .d3
+    let diagnosticScale: Float = (filmType == .reversal && isDensityStage) ? reversalHistogramMaxDensity : 1.0
     let bitmap = try assets.displayColor.makeDisplayBitmap(
-      oriented, diagnostic: stage != .final, original: original)
+      oriented, diagnostic: stage != .final, original: original, diagnosticScale: diagnosticScale)
     try Task.checkCancellation()
 
     var histogram: HistogramStatistics?
     if includeHistogram && !original {
       let statisticsStage = histogramStage ?? stage
+      let isHistDensity = statisticsStage == .d0 || statisticsStage == .d1 || statisticsStage == .d2 || statisticsStage == .d3
+      let domainMax: Float = (filmType == .reversal && isHistDensity) ? reversalHistogramMaxDensity : 1.0
       let statisticsPixels: PixelBuffer
       if let histogramCrop, histogramCrop != crop {
         let geometry = try CropGeometry(
@@ -489,22 +571,35 @@ public actor WinPreviewRenderService {
           orientation: orientation)
         let statisticsInput = try geometry.render(
           input, maxDimension: max(input.width, input.height), cancelled: { Task.isCancelled })
-        statisticsPixels = try session!.render(
-          statisticsInput, calibration: calibration, adjustments: adjustments,
-          lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage)
+        if filmType == .reversal {
+          statisticsPixels = try session!.renderReversal(
+            statisticsInput, calibration: reversalCalibration, adjustments: reversalAdjustments,
+            stage: statisticsStage)
+        } else {
+          statisticsPixels = try session!.render(
+            statisticsInput, calibration: calibration, adjustments: adjustments,
+            lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage)
+        }
       } else if statisticsStage == stage {
         statisticsPixels = oriented
       } else {
-        let statisticsOutput = try session!.render(
-          prepared, calibration: calibration, adjustments: adjustments,
-          lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage,
-          inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+        let statisticsOutput: PixelBuffer
+        if filmType == .reversal {
+          statisticsOutput = try session!.renderReversal(
+            prepared, calibration: reversalCalibration, adjustments: reversalAdjustments,
+            stage: statisticsStage, inputIdentity: preparedIdentity)
+        } else {
+          statisticsOutput = try session!.render(
+            prepared, calibration: calibration, adjustments: adjustments,
+            lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage,
+            inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+        }
         statisticsPixels = crop == nil
           ? try orientation.transform(statisticsOutput, cancelled: { Task.isCancelled })
           : statisticsOutput
       }
       histogram = try HistogramStatistics.computePreview(
-        statisticsPixels, stage: statisticsStage, cancelled: { Task.isCancelled })
+        statisticsPixels, stage: statisticsStage, domainMax: domainMax, cancelled: { Task.isCancelled })
     }
     return WinRenderedPreview(pixels: oriented, bitmap: bitmap, histogram: histogram)
   }
@@ -614,11 +709,11 @@ public enum WinRollTimingService {
         throw PrintroomError.invalid("胶卷没有照片，无法分析色罩。")
       }
       let lut = assets.lut(for: firstFrame.adjustments.cineonLogLUT)
-      let analysisIDs = Set(project.frames.dropFirst().dropLast().filter { !$0.isMissing }.map(\.id))
+      let analysisIDs = Set(project.frames.dropFirst().dropLast().filter { !$0.isMissing && !$0.isExcluded }.map(\.id))
       guard !analysisIDs.isEmpty else {
-        throw PrintroomError.invalid("跳过首尾张后没有可分析的照片，请确保胶卷至少有三张且中间照片可用。")
+        throw PrintroomError.invalid("跳过首尾张后没有可分析的照片，请确保胶卷至少有三张且中间有未排除的可用照片。")
       }
-      let frames = project.frames.filter { !$0.isMissing && (autoExposure || analysisIDs.contains($0.id)) }
+      let frames = project.frames.filter { !$0.isMissing && !$0.isExcluded && (autoExposure || analysisIDs.contains($0.id)) }
       var samples: [RollTiming.Frame] = [], sources: [SourceStamp] = []
       for (i, frame) in frames.enumerated() {
         try Task.checkCancellation()
@@ -653,6 +748,147 @@ public enum WinRollTimingService {
         throw PrintroomError.invalid("分析期间照片已改变，请重新分析。")
       }
       return WinRollTimingResult(timing: timing, sources: sources, masters: masters)
+    }
+    return try await withTaskCancellationHandler(
+      operation: { try await worker.value },
+      onCancel: { worker.cancel() })
+  }
+}
+
+// MARK: - Reversal Auto White Point & Auto Exposure Services
+public struct WinReversalAutoWhiteResult: Sendable {
+  public let calibration: ReversalCalibration
+  public let sources: [SourceStamp]
+}
+
+public struct WinReversalAutoExposureResult: Sendable {
+  public let exposures: [UUID: Float]
+  public let sources: [SourceStamp]
+}
+
+public enum WinReversalWhitePointService {
+  public static func run(
+    project: RollProject, folder: URL,
+    progress: @escaping @Sendable (String) async -> Void
+  ) async throws -> WinReversalAutoWhiteResult {
+    let worker = Task.detached(priority: .userInitiated) {
+      guard project.reversalCalibration.hasBorder else {
+        throw PrintroomError.invalid("请先框选未曝光片基后再进行白色对齐。")
+      }
+      let frames = project.frames.filter { !$0.isMissing && !$0.isExcluded }
+      guard !frames.isEmpty else {
+        throw PrintroomError.invalid("胶卷没有可用照片，无法进行白色对齐。")
+      }
+      guard frames.allSatisfy({ $0.crop != nil }) else {
+        throw PrintroomError.invalid("请先完成整卷裁剪后再进行白色对齐，避免边缘杂光干扰。")
+      }
+      var sources: [SourceStamp] = []
+      var whiteBuffers: [PixelBuffer] = []
+      whiteBuffers.reserveCapacity(frames.count)
+
+      for (i, frame) in frames.enumerated() {
+        try Task.checkCancellation()
+        await progress("分析 \(i + 1)/\(frames.count)")
+        let url = folder.appendingPathComponent(frame.filename)
+        let stamp = try SourceStamp(url: url)
+        let meta = try SourceImageIO.metadata(url: url)
+        guard let crop = frame.crop else {
+          throw PrintroomError.invalid("请先完成整卷裁剪后再进行白色对齐，避免边缘杂光干扰。")
+        }
+        let image = try SourceImageIO.readPreview(url: url, maxDimension: 1600)
+        let geometry = try CropGeometry(
+          crop: crop, sourceWidth: meta.width, sourceHeight: meta.height, orientation: frame.orientation)
+        let cropped = try geometry.render(
+          image.preview(maxDimension: 1600), maxDimension: 1600, cancelled: { Task.isCancelled })
+        guard try SourceStamp(url: url) == stamp else {
+          throw PrintroomError.invalid("分析期间照片已改变，请重新分析。")
+        }
+        sources.append(stamp)
+        whiteBuffers.append(trimMargins(cropped, fractionX: 0.03, fractionY: 0.03))
+      }
+
+      try Task.checkCancellation()
+      await progress("正在计算…")
+      let dMin = try ReversalPipeline.estimateAutoWhitePoint(
+        whiteBuffers, cmosMatrix: project.reversalCalibration.cmosMatrix)
+      let calibration = try ReversalPipeline.applyWhitePointDensity(
+        dMin, calibration: project.reversalCalibration)
+
+      for stamp in sources where try SourceStamp(url: stamp.url) != stamp {
+        throw PrintroomError.invalid("分析期间照片已改变，请重新分析。")
+      }
+      return WinReversalAutoWhiteResult(calibration: calibration, sources: sources)
+    }
+    return try await withTaskCancellationHandler(
+      operation: { try await worker.value },
+      onCancel: { worker.cancel() })
+  }
+
+  private static func trimMargins(_ buffer: PixelBuffer, fractionX: Double, fractionY: Double) -> PixelBuffer {
+    let w = buffer.width, h = buffer.height
+    let mx = Int(Double(w) * fractionX)
+    let my = Int(Double(h) * fractionY)
+    let outW = w - 2 * mx
+    let outH = h - 2 * my
+    guard outW >= 8, outH >= 8 else { return buffer }
+    var pixels: [SIMD4<Float>] = []
+    pixels.reserveCapacity(outW * outH)
+    for y in my..<(my + outH) {
+      let row = y * w
+      pixels.append(contentsOf: buffer.pixels[(row + mx)..<(row + mx + outW)])
+    }
+    return PixelBuffer(width: outW, height: outH, pixels: pixels)
+  }
+}
+
+public enum WinReversalAutoExposureService {
+  public static func run(
+    project: RollProject, folder: URL,
+    progress: @escaping @Sendable (String) async -> Void
+  ) async throws -> WinReversalAutoExposureResult {
+    let worker = Task.detached(priority: .userInitiated) {
+      guard project.reversalCalibration.isCalibrated else {
+        throw PrintroomError.invalid("请先完成片基与白色校准后再进行自动曝光。")
+      }
+      let frames = project.frames.filter { !$0.isMissing && !$0.isExcluded }
+      guard !frames.isEmpty else {
+        throw PrintroomError.invalid("胶卷没有可用照片，无法进行自动曝光。")
+      }
+      guard frames.allSatisfy({ $0.crop != nil }) else {
+        throw PrintroomError.invalid("请先完成整卷裁剪后再进行自动曝光，避免边缘杂光干扰。")
+      }
+      var sources: [SourceStamp] = []
+      var exposures: [UUID: Float] = [:]
+      sources.reserveCapacity(frames.count)
+      exposures.reserveCapacity(frames.count)
+
+      for (i, frame) in frames.enumerated() {
+        try Task.checkCancellation()
+        await progress("分析 \(i + 1)/\(frames.count)")
+        let url = folder.appendingPathComponent(frame.filename)
+        let stamp = try SourceStamp(url: url)
+        let meta = try SourceImageIO.metadata(url: url)
+        guard let crop = frame.crop else {
+          throw PrintroomError.invalid("请先完成整卷裁剪后再进行自动曝光，避免边缘杂光干扰。")
+        }
+        let image = try SourceImageIO.readPreview(url: url, maxDimension: 1600)
+        let geometry = try CropGeometry(
+          crop: crop, sourceWidth: meta.width, sourceHeight: meta.height, orientation: frame.orientation)
+        let cropped = try geometry.render(
+          image.preview(maxDimension: 1600), maxDimension: 1600, cancelled: { Task.isCancelled })
+        let exposure = try ReversalPipeline.automaticExposure(
+          cropped, calibration: project.reversalCalibration, adjustments: frame.reversalAdjustments)
+        guard try SourceStamp(url: url) == stamp else {
+          throw PrintroomError.invalid("分析期间照片已改变，请重新分析。")
+        }
+        sources.append(stamp)
+        exposures[frame.id] = exposure
+      }
+
+      for stamp in sources where try SourceStamp(url: stamp.url) != stamp {
+        throw PrintroomError.invalid("分析期间照片已改变，请重新分析。")
+      }
+      return WinReversalAutoExposureResult(exposures: exposures, sources: sources)
     }
     return try await withTaskCancellationHandler(
       operation: { try await worker.value },
@@ -1081,10 +1317,17 @@ public final class WinThumbnailCoordinator: @unchecked Sendable {
           let sourceURL = folder.appendingPathComponent(frame.filename)
           let stamp = try SourceStamp(url: sourceURL)
           let presentationKey = WinPreviewPresentationKey(
-            source: stamp, frameID: frame.id, calibration: project.calibration,
-            adjustments: frame.adjustments, orientation: frame.orientation,
+            source: stamp, frameID: frame.id,
+            filmType: project.filmType,
+            calibration: project.calibration,
+            reversalCalibration: project.reversalCalibration,
+            adjustments: frame.adjustments,
+            reversalAdjustments: frame.reversalAdjustments,
+            orientation: frame.orientation,
             crop: frame.crop, stage: .final,
             sprocketWhitening: project.sprocketWhitening, protectedCrop: frame.crop)
+          let isCalibrated = project.filmType == .reversal
+            ? project.reversalCalibration.isCalibrated : project.calibration.isCalibrated
           let encoder = JSONEncoder()
           encoder.outputFormatting = .sortedKeys
           let keyData = try encoder.encode(ThumbnailKey(
@@ -1092,14 +1335,17 @@ public final class WinThumbnailCoordinator: @unchecked Sendable {
             modified: stamp.modified?.timeIntervalSince1970 ?? 0,
             size: stamp.size,
             inode: stamp.inode,
+            filmType: project.filmType,
             calibration: project.calibration,
+            reversalCalibration: project.filmType == .reversal ? project.reversalCalibration : nil,
             adjustments: frame.adjustments,
+            reversalAdjustments: project.filmType == .reversal ? frame.reversalAdjustments : nil,
             orientation: frame.orientation,
             crop: frame.crop,
             sprocketWhitening: project.sprocketWhitening,
-            algorithm: algorithmVersion,
+            algorithm: project.algorithmVersion,
             icc: ProjectAssetIdentity.expectedICCSHA256,
-            lut: frame.adjustments.cineonLogLUT.sha256,
+            lut: project.filmType == .reversal ? "reversal-hl-rolloff-v1" : frame.adjustments.cineonLogLUT.sha256,
             dimension: 240,
             presentationVersion: "sdr-uint16-v2-original-linear-p3",
             rawProcessing: stamp.rawProcessing))
@@ -1114,13 +1360,16 @@ public final class WinThumbnailCoordinator: @unchecked Sendable {
             continue
           }
           let source = try await self.thumbnailService.thumbnailSource(sourceURL)
-          let original = !project.calibration.isCalibrated
+          let original = !isCalibrated
           let output = try await self.thumbnailRenderer.render(
             source.0, calibration: project.calibration, adjustments: frame.adjustments,
             assets: assets, original: original,
             orientation: frame.orientation, crop: frame.crop,
             sourceWidth: source.1, sourceHeight: source.2,
-            sprocketWhitening: project.sprocketWhitening, protectedCrop: frame.crop)
+            sprocketWhitening: project.sprocketWhitening, protectedCrop: frame.crop,
+            filmType: project.filmType,
+            reversalCalibration: project.reversalCalibration,
+            reversalAdjustments: frame.reversalAdjustments)
           guard isCurrentGen() else { return }
           let accepted = self.sourceIsCurrent(stamp) && publish(output.bitmap, presentationKey)
           let cachePayload = try assets.displayColor.makeCachePNGPayload(output.pixels, diagnostic: false, original: original)
@@ -1148,8 +1397,11 @@ public final class WinThumbnailCoordinator: @unchecked Sendable {
     let modified: Double
     let size: Int64
     let inode: UInt64
+    let filmType: FilmType
     let calibration: FilmCalibration
+    let reversalCalibration: ReversalCalibration?
     let adjustments: FrameAdjustments
+    let reversalAdjustments: ReversalFrameAdjustments?
     let orientation: FrameOrientation
     let crop: FrameCrop?
     let sprocketWhitening: SprocketWhiteningSettings

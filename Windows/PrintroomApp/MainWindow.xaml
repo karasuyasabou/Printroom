@@ -130,16 +130,36 @@
                         BorderThickness="0" FontSize="11.5" Margin="10,0,0,0" Cursor="Hand"/>
             </StackPanel>
 
-            <!-- Center: Roll Title + Rename & Reveal Folder -->
+            <!-- Center: Roll Title + Film Type + Settings & Reveal Folder -->
             <StackPanel x:Name="TopRollTitlePanel" Grid.Column="1"
                         Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
                         Visibility="Collapsed" Margin="12,0">
                 <TextBlock x:Name="RollTitleText" FontSize="12.5" FontWeight="SemiBold"
-                           MaxWidth="280" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                           MaxWidth="240" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <Button x:Name="FilmTypeBadgeBtn"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        Style="{StaticResource FlatIconButtonStyle}"
+                        Height="21" Padding="7,0" Margin="7,0,0,0"
+                        ToolTip="切换胶片类型（负片 / 反转片）"
+                        Click="FilmTypeBadgeBtn_Click">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="FilmTypeBadgeText" Text="负片" FontSize="10.5" FontWeight="Medium"
+                                   Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                        <Path Data="{StaticResource GeoChevronDown}" Stroke="{DynamicResource SecondaryTextBrush}"
+                              StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Width="8" Height="8" Stretch="Uniform" Margin="4,1,0,0"/>
+                    </StackPanel>
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="FilmTypeContextMenu">
+                            <MenuItem x:Name="FilmTypeNegativeItem" Header="负片" Click="SwitchToNegative_Click"/>
+                            <MenuItem x:Name="FilmTypeReversalItem" Header="反转片" Click="SwitchToReversal_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
                 <Button shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         Style="{StaticResource FlatIconButtonStyle}"
-                        Width="24" Height="24" Padding="0" Margin="6,0,0,0"
-                        ToolTip="命名胶卷" Click="RenameCurrentRoll_Click">
+                        Width="24" Height="24" Padding="0" Margin="4,0,0,0"
+                        ToolTip="胶卷设置" Click="RenameCurrentRoll_Click">
                     <Path Data="{StaticResource GeoPencil}"
                           Stroke="{DynamicResource SecondaryTextBrush}"
                           StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -196,6 +216,24 @@
                                   StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                   Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"/>
                             <TextBlock x:Name="RollTimingBtnLabel" Text="色罩分析" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="ReversalAutoWhiteBtn" Style="{StaticResource ToolbarNeutralButtonStyle}" Click="ReversalAutoWhiteBtn_Click" Margin="0,0,6,0" Visibility="Collapsed" ToolTip="自动分析已裁剪画面并对齐整卷白色">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource GeoWand}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="ReversalAutoWhiteBtnLabel" Text="白色对齐" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="ReversalAutoExposureBtn" Style="{StaticResource ToolbarNeutralButtonStyle}" Click="ReversalAutoExposureBtn_Click" Margin="0,0,6,0" Visibility="Collapsed" ToolTip="逐帧分析已裁剪画面并自动调整整卷曝光">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource GeoSun}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="ReversalAutoExposureBtnLabel" Text="自动曝光" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
 
@@ -475,14 +513,14 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Film Base Selection Pill -->
+                        <!-- Film Base / White Point Selection Pill -->
                         <Border x:Name="SamplingHintPill" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16"
                                 Background="{DynamicResource HistogramBrush}" BorderBrush="{DynamicResource SubtleSeparatorBrush}" BorderThickness="0.75"
                                 CornerRadius="16" Padding="14,7" IsHitTestVisible="False">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Path Data="{StaticResource GeoViewfinder}" Stroke="{DynamicResource AccentBrush}"
                                       StrokeThickness="1.4" Width="13" Height="13" Stretch="Uniform" Margin="0,0,8,0"/>
-                                <TextBlock Text="拖动框选未曝光片基" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                <TextBlock x:Name="SamplingHintText" Text="拖动框选未曝光片基" FontSize="12" Foreground="{DynamicResource PrimaryTextBrush}"/>
                             </StackPanel>
                         </Border>
 
@@ -512,7 +550,7 @@
                                 <Button.ContextMenu>
                                     <ContextMenu>
                                         <MenuItem Header="管理CMOS 矩阵…" Click="ManageCMOSMatrix_Click"/>
-                                        <MenuItem Header="管理密度矩阵…" Click="ManageDensityMatrix_Click"/>
+                                        <MenuItem x:Name="ManageDensityMatrixItem" Header="管理密度矩阵…" Click="ManageDensityMatrix_Click"/>
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
@@ -527,7 +565,7 @@
                             <ComboBox x:Name="CMOSMatrixCombo" Grid.Column="1" SelectionChanged="CMOSMatrixCombo_SelectionChanged" DisplayMemberPath="DisplayTitle"/>
                         </Grid>
 
-                        <Grid Margin="0,0,0,4">
+                        <Grid x:Name="DensityMatrixRow" Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="68"/>
                                 <ColumnDefinition Width="*"/>
@@ -538,8 +576,8 @@
 
                         <Border Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,14"/>
 
-                        <!-- 02 Film Base Alignment -->
-                        <Grid Margin="0,2,0,2">
+                        <!-- 02 Film Base Alignment (Negative) -->
+                        <Grid x:Name="NegativeCalibrationSection" Margin="0,2,0,2">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="02" FontFamily="{StaticResource AppMonoFont}" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="FILM BASE 对齐 · 整卷" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -553,14 +591,41 @@
                             </Button>
                         </Grid>
 
+                        <!-- 02 Attenuation Calibration (Reversal) -->
+                        <StackPanel x:Name="ReversalCalibrationSection" Visibility="Collapsed" Margin="0,2,0,2">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
+                                <TextBlock Text="02" FontFamily="{StaticResource AppMonoFont}" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="衰减校准 · 整卷" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="ReversalBorderBtn" Grid.Column="0" Style="{StaticResource ToolbarNeutralButtonStyle}" Height="26" FontSize="11" Padding="6,2" Click="FilmBaseSampleBtn_Click" ToolTip="拖动框选未曝光片基">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                        <TextBlock x:Name="ReversalBorderCheckIcon" Text="✓ " Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" Visibility="Collapsed" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ReversalBorderBtnText" Text="框选片基" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ReversalWhitePointBtn" Grid.Column="2" Style="{StaticResource ToolbarNeutralButtonStyle}" Height="26" FontSize="11" Padding="6,2" Click="ReversalWhitePointBtn_Click" ToolTip="拖动框选白色区域，定义整卷 Dmin">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                        <TextBlock x:Name="ReversalWhiteCheckIcon" Text="✓ " Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" Visibility="Collapsed" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ReversalWhitePointBtnText" Text="框选白色" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+
                         <Border Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,14"/>
 
-                        <!-- 03 Color Timing -->
+                        <!-- 03 Color Timing / Reversal Exposure & Color -->
                         <StackPanel x:Name="ColorTimingSection">
                             <Grid Margin="0,0,0,10">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="03" FontFamily="{StaticResource AppMonoFont}" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="TIMING" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TimingSectionTitle" Text="TIMING" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <Border Background="{DynamicResource SecondaryPanelBrush}" CornerRadius="6" Padding="2" Margin="0,0,6,0">
@@ -591,9 +656,31 @@
                                 <controls:AdjustmentRowControl x:Name="TimingGreenRow" Label="Green" Title="Color Timing Green" Minimum="-512" Maximum="512" Step="1" FractionDigits="0" QuantizesValue="True" ResetValue="0" TrackColorBrush="{DynamicResource GreenChannelBrush}"/>
                                 <controls:AdjustmentRowControl x:Name="TimingBlueRow" Label="Blue" Title="Color Timing Blue" Minimum="-512" Maximum="512" Step="1" FractionDigits="0" QuantizesValue="True" ResetValue="0" TrackColorBrush="{DynamicResource BlueChannelBrush}"/>
                             </StackPanel>
+
+                            <!-- Reversal Simple Timing -->
+                            <StackPanel x:Name="ReversalSimpleTimingPanel" Visibility="Collapsed">
+                                <controls:AdjustmentRowControl x:Name="RevSimpleExposureRow" Label="曝光" Title="曝光 · 暗 ↔ 亮 (D) · W / S" Minimum="-2.0" Maximum="2.0" Step="0.01" FractionDigits="2" QuantizesValue="False" ResetValue="0" TrackColorBrush="{DynamicResource PrimaryTextBrush}"/>
+                                <controls:AdjustmentRowControl x:Name="RevSimpleTempRow" Label="色温" Title="色温 · 冷 ↔ 暖 (D) · Q / E" Minimum="-1.0" Maximum="1.0" Step="0.01" FractionDigits="2" QuantizesValue="False" ResetValue="0" TrackColorBrush="{DynamicResource TemperatureBrush}"/>
+                                <controls:AdjustmentRowControl x:Name="RevSimpleTintRow" Label="色调" Title="色调 · 绿 ↔ 洋红 (D) · A / D" Minimum="-0.666667" Maximum="0.666667" Step="0.01" FractionDigits="2" QuantizesValue="False" ResetValue="0" TrackColorBrush="{DynamicResource TintBrush}"/>
+                            </StackPanel>
+
+                            <!-- Reversal RGB Timing -->
+                            <StackPanel x:Name="ReversalRgbTimingPanel" Visibility="Collapsed">
+                                <controls:AdjustmentRowControl x:Name="RevExposureRow" Label="曝光" Title="曝光与调色 曝光 (D)" Minimum="-2.0" Maximum="2.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="0" TrackColorBrush="{DynamicResource PrimaryTextBrush}"/>
+                                <controls:AdjustmentRowControl x:Name="RevRedRow" Label="Red" Title="曝光与调色 Red (D)" Minimum="-1.0" Maximum="1.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="0" TrackColorBrush="{DynamicResource RedChannelBrush}"/>
+                                <controls:AdjustmentRowControl x:Name="RevGreenRow" Label="Green" Title="曝光与调色 Green (D)" Minimum="-1.0" Maximum="1.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="0" TrackColorBrush="{DynamicResource GreenChannelBrush}"/>
+                                <controls:AdjustmentRowControl x:Name="RevBlueRow" Label="Blue" Title="曝光与调色 Blue (D)" Minimum="-1.0" Maximum="1.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="0" TrackColorBrush="{DynamicResource BlueChannelBrush}"/>
+                            </StackPanel>
+
+                            <!-- Reversal Contrast & Gamma View -->
+                            <StackPanel x:Name="ReversalContrastGammaPanel" Visibility="Collapsed">
+                                <Border Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,8"/>
+                                <controls:AdjustmentRowControl x:Name="RevContrastRow" Label="反差" Title="反差（围绕 D_mid = 1.05）" Minimum="0.25" Maximum="2.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="1.0" TrackColorBrush="{DynamicResource PrimaryTextBrush}"/>
+                                <controls:AdjustmentRowControl x:Name="RevGammaViewRow" Label="Gamma" Title="观看反差系数 Gamma（整卷，默认 1.20）" Minimum="0.2" Maximum="2.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="1.2" TrackColorBrush="{DynamicResource SecondaryTextBrush}"/>
+                            </StackPanel>
                         </StackPanel>
 
-                        <Border Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,14"/>
+                        <Border x:Name="ContrastSectionDivider" Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,14"/>
 
                         <!-- 04 RGB Contrast -->
                         <StackPanel x:Name="ContrastSection">
@@ -607,7 +694,7 @@
                             <controls:AdjustmentRowControl x:Name="ContrastBlueRow" Label="Blue" Title="Contrast Blue" Minimum="0.25" Maximum="2.0" Step="0.01" FractionDigits="2" QuantizesValue="True" ResetValue="1.0" TrackColorBrush="{DynamicResource BlueChannelBrush}"/>
                         </StackPanel>
 
-                        <Border Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,14"/>
+                        <Border x:Name="LutSectionDivider" Height="1" Background="{DynamicResource SubtleSeparatorBrush}" Margin="0,14"/>
 
                         <!-- 05 Cineon Log LUT -->
                         <Grid x:Name="LutSection">
@@ -675,6 +762,8 @@
                                     </Button.Style>
                                     <Button.ContextMenu>
                                         <ContextMenu Opened="ThumbnailContextMenu_Opened">
+                                            <MenuItem x:Name="CtxToggleExclude" Header="排除照片" InputGestureText="X" Tag="{Binding}" Click="ToggleExclusion_Click"/>
+                                            <Separator x:Name="CtxExcludeSep"/>
                                             <MenuItem x:Name="CtxRelocate" Header="重新定位此照片…" Tag="{Binding}" Click="RelocateFrame_Click"/>
                                             <MenuItem x:Name="CtxCopy" Header="复制调色" InputGestureText="Ctrl+C" Click="Copy_Click"/>
                                             <MenuItem x:Name="CtxPaste" Header="粘贴调色" InputGestureText="Ctrl+V" Click="Paste_Click"/>
@@ -717,18 +806,35 @@
                                                             </Style>
                                                         </TextBlock.Style>
                                                     </TextBlock>
-                                                    <Image Source="{Binding ThumbnailBitmap}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    <Image Source="{Binding ThumbnailBitmap}" Opacity="{Binding ThumbnailImageOpacity}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                                                     <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4" Background="#A6000000" Padding="4,1" CornerRadius="3">
                                                         <TextBlock Text="{Binding DisplayNumber}" FontFamily="{StaticResource AppMonoFont}" FontSize="9" Foreground="#ECECEA"/>
+                                                    </Border>
+                                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4" Background="#A6000000" Padding="4,1" CornerRadius="3">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsExcluded}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="✕" FontSize="9" FontWeight="Bold" Foreground="#ECECEA"/>
                                                     </Border>
                                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource GoldPillBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="5">
                                                         <Ellipse.Style>
                                                             <Style TargetType="Ellipse">
                                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding NeedsReview}" Value="True">
+                                                                    <MultiDataTrigger>
+                                                                        <MultiDataTrigger.Conditions>
+                                                                            <Condition Binding="{Binding NeedsReview}" Value="True"/>
+                                                                            <Condition Binding="{Binding IsExcluded}" Value="False"/>
+                                                                        </MultiDataTrigger.Conditions>
                                                                         <Setter Property="Visibility" Value="Visible"/>
-                                                                    </DataTrigger>
+                                                                    </MultiDataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Ellipse.Style>
