@@ -21,6 +21,7 @@ import PrintroomCore
       model.canAdjustColors, !model.isCropping else { return }
     stop(model: model)
     guard contrast || model.timingMode == .rgb || !["z", "c"].contains(key) else { return }
+    if model.isReversal && contrast && !["w", "s"].contains(key) { return }
     model.beginAdjustment()
     heldKey = key
     if contrast { model.handleContrastKey(key) }
@@ -76,6 +77,41 @@ extension EditorModel {
 
   func handleTimingKey(_ key: String, step: Int = 1) {
     guard activeFrame != nil else { return }
+    if isReversal {
+      let delta = Double(max(0, min(400, step))) * 0.01
+      if timingMode == .simple {
+        let axis: ReversalSimpleAxis
+        let sign: Double
+        switch key.lowercased() {
+        case "w": axis = .exposure; sign = 1
+        case "s": axis = .exposure; sign = -1
+        case "q": axis = .temperature; sign = -1
+        case "e": axis = .temperature; sign = 1
+        case "a": axis = .tint; sign = -1
+        case "d": axis = .tint; sign = 1
+        default: return
+        }
+        editReversal { $0 = axis.moving(sign * delta, in: $0) }
+        return
+      }
+      func clamped(_ value: Float, _ sign: Float, range: ClosedRange<Float>) -> Float {
+        min(range.upperBound, max(range.lowerBound, ((value + sign * Float(delta)) * 1000).rounded() / 1000))
+      }
+      editReversal { a in
+        switch key.lowercased() {
+        case "q": a.red = clamped(a.red, -1, range: ReversalFrameAdjustments.timingRange)
+        case "e": a.red = clamped(a.red, 1, range: ReversalFrameAdjustments.timingRange)
+        case "a": a.green = clamped(a.green, -1, range: ReversalFrameAdjustments.timingRange)
+        case "d": a.green = clamped(a.green, 1, range: ReversalFrameAdjustments.timingRange)
+        case "z": a.blue = clamped(a.blue, -1, range: ReversalFrameAdjustments.timingRange)
+        case "c": a.blue = clamped(a.blue, 1, range: ReversalFrameAdjustments.timingRange)
+        case "w": a.exposure = clamped(a.exposure, 1, range: ReversalFrameAdjustments.exposureRange)
+        case "s": a.exposure = clamped(a.exposure, -1, range: ReversalFrameAdjustments.exposureRange)
+        default: break
+        }
+      }
+      return
+    }
     let step = max(0, min(TimingParameters.range.count - 1, step))
     if timingMode == .simple {
       let axis: SimpleTimingAxis
@@ -113,6 +149,16 @@ extension EditorModel {
     func adjusted(_ value: Float, _ direction: Float) -> Float {
       // Integer hundredths prevent accumulated Float drift during long holds.
       min(2, max(0.25, ((value + direction * step) * 100).rounded() / 100))
+    }
+    if isReversal {
+      editReversal { a in
+        switch key.lowercased() {
+        case "w": a.contrast = adjusted(a.contrast, 1)
+        case "s": a.contrast = adjusted(a.contrast, -1)
+        default: break
+        }
+      }
+      return
     }
     edit { a in
       switch key.lowercased() {

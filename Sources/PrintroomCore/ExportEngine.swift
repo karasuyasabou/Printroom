@@ -11,6 +11,7 @@ public struct ExportFrameSnapshot: Sendable {
   public let rollNumber: Int
   public let sourceURL: URL
   public let adjustments: FrameAdjustments
+  public let reversalAdjustments: ReversalFrameAdjustments
   public let orientation: FrameOrientation
   public let crop: FrameCrop?
   public let sourceSize: Int64
@@ -22,6 +23,7 @@ public struct ExportFrameSnapshot: Sendable {
     sourceName = frame.filename
     sourceURL = folder.appendingPathComponent(frame.filename)
     adjustments = frame.adjustments
+    reversalAdjustments = frame.reversalAdjustments
     orientation = frame.orientation
     crop = frame.crop
     sourceSize = frame.sourceSize
@@ -34,7 +36,9 @@ public struct ExportFrameSnapshot: Sendable {
 public struct ExportRequest: Sendable {
   public let id: UUID
   public let frames: [ExportFrameSnapshot]
+  public let filmType: FilmType
   public let calibration: FilmCalibration
+  public let reversalCalibration: ReversalCalibration
   public let settings: ProjectExportSettings
   public let sprocketWhitening: SprocketWhiteningSettings
   public let destinationDirectory: URL
@@ -61,7 +65,9 @@ public struct ExportRequest: Sendable {
     frames = try project.frames.enumerated().filter { targetIDs.contains($0.element.id) && !$0.element.isExcluded }.map {
       try ExportFrameSnapshot(frame: $0.element, folder: folder, rollNumber: $0.offset + 1)
     }
+    filmType = project.filmType
     calibration = project.calibration
+    reversalCalibration = project.reversalCalibration
     sprocketWhitening = project.sprocketWhitening
     try sprocketWhitening.validate()
     settings = project.exportSettings
@@ -76,7 +82,10 @@ public struct ExportRequest: Sendable {
     source: URL, destination: URL, calibration: FilmCalibration,
     adjustments: FrameAdjustments, orientation: FrameOrientation = .identity,
     settings: ProjectExportSettings = .init(), crop: FrameCrop? = nil,
-    sprocketWhitening: SprocketWhiteningSettings = .init()
+    sprocketWhitening: SprocketWhiteningSettings = .init(),
+    filmType: FilmType = .negative,
+    reversalCalibration: ReversalCalibration = .init(),
+    reversalAdjustments: ReversalFrameAdjustments = .init()
   ) throws {
     #if os(Windows)
     guard source.isFileURL, destination.isFileURL,
@@ -94,12 +103,15 @@ public struct ExportRequest: Sendable {
     #endif
     var frame = FrameRecord(
       filename: source.lastPathComponent, adjustments: adjustments,
-      sourceSize: size, sourceModified: sourceModified)
+      sourceSize: size, sourceModified: sourceModified,
+      reversalAdjustments: reversalAdjustments)
     frame.orientation = orientation
     frame.crop = crop
     id = UUID()
     frames = [try ExportFrameSnapshot(frame: frame, folder: source.deletingLastPathComponent())]
+    self.filmType = filmType
     self.calibration = calibration
+    self.reversalCalibration = reversalCalibration
     self.settings = settings
     try sprocketWhitening.validate()
     self.sprocketWhitening = sprocketWhitening
@@ -369,7 +381,7 @@ private actor ExportWorker {
           try Task.checkCancellation()
           let input = try PerformanceTrace.measure("export.geometry") { try geometry.renderRows(image, rows: rows) }
           let whitening: SprocketWhiteningContext?
-          if !request.settings.applyCrop, request.sprocketWhitening.enabled,
+          if request.filmType == .negative, !request.settings.applyCrop, request.sprocketWhitening.enabled,
             request.calibration.isCalibrated, let crop = frame.crop {
             whitening = try SprocketWhiteningContext(settings: request.sprocketWhitening,
               protectedCrop: crop, sourceWidth: image.width, sourceHeight: image.height,
@@ -377,7 +389,17 @@ private actor ExportWorker {
               rowOffset: rows.lowerBound)
           } else { whitening = nil }
           let final: PixelBuffer
-          if let gpu = self.gpu {
+          if request.filmType == .reversal {
+            if let gpu = self.gpu {
+              final = try PerformanceTrace.measure("export.metal_render_inclusive") { try gpu.renderReversal(
+                input, calibration: request.reversalCalibration,
+                adjustments: frame.reversalAdjustments, stage: .final) }
+            } else {
+              final = try ReversalPipeline.render(
+                input, calibration: request.reversalCalibration,
+                adjustments: frame.reversalAdjustments, stage: .final)
+            }
+          } else if let gpu = self.gpu {
             final = try PerformanceTrace.measure("export.metal_render_inclusive") { try gpu.render(
               input, calibration: request.calibration,
               adjustments: frame.adjustments, lut: lut, stage: .final, sprocketWhitening: whitening) }

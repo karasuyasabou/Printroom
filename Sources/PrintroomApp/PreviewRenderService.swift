@@ -31,7 +31,10 @@ actor PreviewRenderService {
     crop: FrameCrop? = nil, sourceWidth: Int? = nil, sourceHeight: Int? = nil,
     includeHistogram: Bool = false, histogramStage: PipelineStage? = nil,
     histogramCrop: FrameCrop? = nil,
-    sprocketWhitening: SprocketWhiteningSettings = .init(), protectedCrop: FrameCrop? = nil
+    sprocketWhitening: SprocketWhiteningSettings = .init(), protectedCrop: FrameCrop? = nil,
+    filmType: FilmType = .negative,
+    reversalCalibration: ReversalCalibration = .init(),
+    reversalAdjustments: ReversalFrameAdjustments = .init()
   ) throws -> RenderedPreview {
     try autoreleasepool {
       try Task.checkCancellation()
@@ -62,24 +65,38 @@ actor PreviewRenderService {
         geometryInput = nil
       }
       let whitening: SprocketWhiteningContext?
-      if crop == nil, sprocketWhitening.enabled, calibration.isCalibrated, let protectedCrop {
+      if filmType == .negative, crop == nil, sprocketWhitening.enabled, calibration.isCalibrated, let protectedCrop {
         whitening = try SprocketWhiteningContext(settings: sprocketWhitening, protectedCrop: protectedCrop,
           sourceWidth: sourceWidth ?? input.width, sourceHeight: sourceHeight ?? input.height,
           renderWidth: input.width, renderHeight: input.height)
       } else { whitening = nil }
-      let output = original ? prepared : try session!.render(
-        prepared, calibration: calibration, adjustments: adjustments, lut: assets.lut(for: adjustments.cineonLogLUT), stage: stage,
-        inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+      let output: PixelBuffer
+      if original {
+        output = prepared
+      } else if filmType == .reversal {
+        output = try session!.renderReversal(
+          prepared, calibration: reversalCalibration, adjustments: reversalAdjustments,
+          stage: stage, inputIdentity: preparedIdentity)
+      } else {
+        output = try session!.render(
+          prepared, calibration: calibration, adjustments: adjustments, lut: assets.lut(for: adjustments.cineonLogLUT), stage: stage,
+          inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+      }
       try Task.checkCancellation()
       let oriented = crop == nil
         ? try orientation.transform(output, cancelled: { Task.isCancelled }) : output
       try Task.checkCancellation()
+      let isDensityStage = stage == .d0 || stage == .d1 || stage == .d2 || stage == .d3
+      let diagnosticScale: Float = (filmType == .reversal && isDensityStage) ? reversalHistogramMaxDensity : 1.0
       let image = try PerformanceTrace.measure("preview.display_prepare") { try DisplayImage.make(
-        oriented, profile: assets.profile, diagnostic: stage != .final, original: original) }
+        oriented, profile: assets.profile, diagnostic: stage != .final, original: original,
+        diagnosticScale: diagnosticScale) }
       try Task.checkCancellation()
       var histogram: HistogramStatistics?
       if includeHistogram && !original {
         let statisticsStage = histogramStage ?? stage
+        let isHistDensity = statisticsStage == .d0 || statisticsStage == .d1 || statisticsStage == .d2 || statisticsStage == .d3
+        let domainMax: Float = (filmType == .reversal && isHistDensity) ? reversalHistogramMaxDensity : 1.0
         let statisticsPixels: PixelBuffer
         // A hidden display crop must not expand the histogram's saved region.
         if let histogramCrop, histogramCrop != crop {
@@ -88,21 +105,34 @@ actor PreviewRenderService {
             orientation: orientation)
           let statisticsInput = try geometry.render(input,
             maxDimension: max(input.width, input.height), cancelled: { Task.isCancelled })
-          statisticsPixels = try session!.render(statisticsInput,
-            calibration: calibration, adjustments: adjustments,
-            lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage)
+          if filmType == .reversal {
+            statisticsPixels = try session!.renderReversal(statisticsInput,
+              calibration: reversalCalibration, adjustments: reversalAdjustments,
+              stage: statisticsStage)
+          } else {
+            statisticsPixels = try session!.render(statisticsInput,
+              calibration: calibration, adjustments: adjustments,
+              lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage)
+          }
         } else if statisticsStage == stage {
           statisticsPixels = oriented
         } else {
-          let statisticsOutput = try session!.render(
-            prepared, calibration: calibration, adjustments: adjustments,
-            lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage,
-            inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+          let statisticsOutput: PixelBuffer
+          if filmType == .reversal {
+            statisticsOutput = try session!.renderReversal(
+              prepared, calibration: reversalCalibration, adjustments: reversalAdjustments,
+              stage: statisticsStage, inputIdentity: preparedIdentity)
+          } else {
+            statisticsOutput = try session!.render(
+              prepared, calibration: calibration, adjustments: adjustments,
+              lut: assets.lut(for: adjustments.cineonLogLUT), stage: statisticsStage,
+              inputIdentity: preparedIdentity, sprocketWhitening: whitening)
+          }
           statisticsPixels = crop == nil
             ? try orientation.transform(statisticsOutput, cancelled: { Task.isCancelled }) : statisticsOutput
         }
         histogram = try HistogramStatistics.computePreview(statisticsPixels, stage: statisticsStage,
-          cancelled: { Task.isCancelled })
+          domainMax: domainMax, cancelled: { Task.isCancelled })
       }
       return RenderedPreview(pixels: oriented, image: image, histogram: histogram)
     }

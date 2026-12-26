@@ -111,14 +111,9 @@ final class RAWProjectTests: XCTestCase {
     XCTAssertNil(migrated.frames[0].rawProcessing)
     XCTAssertEqual(try Data(contentsOf: url), original)
     try ProjectStore.save(migrated, folder: root)
-    let backups = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-schema4-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
     let reopened = try ProjectStore.open(folder: root)
-    try ProjectStore.save(reopened, folder: root)
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path)
-      .filter { $0.hasPrefix(".printroom-schema4-") }.count, 1)
+    XCTAssertEqual(reopened.frames, project.frames)
+    XCTAssertNil(reopened.frames[0].rawProcessing)
   }
 
   func testTIFFCannotCarryRAWProcessingIdentity() throws {

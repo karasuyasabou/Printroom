@@ -238,7 +238,7 @@ public struct WinCommand: Decodable, Sendable {
 
 // MARK: - Controller
 public final class WinEditorController: @unchecked Sendable {
-  public static let appVersion = "1.1.0"
+  public static let appVersion = "1.2.0"
 
   private struct UndoEntry {
     let snapshot: RollProject
@@ -2784,7 +2784,7 @@ public final class WinEditorController: @unchecked Sendable {
         next.frames[index].adjustments.cineonLogLUT = lut
         var timing = result.timing
         if rollTimingAutoExposure {
-          guard let master = result.masters[next.frames[index].id], (0...512).contains(master) else {
+          guard let master = result.masters[next.frames[index].id], TimingParameters.range.contains(master) else {
             throw PrintroomError.invalid("自动曝光结果不完整，请重新分析。")
           }
           timing.master = master

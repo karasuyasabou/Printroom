@@ -204,9 +204,6 @@ final class MatrixTests: XCTestCase {
     XCTAssertEqual(project.calibration.gainRGB, SIMD3(repeating: 1))
     XCTAssertEqual(project.calibration.filmBaseOffsetCV, SIMD3(repeating: 0))
     _ = try ProjectStore.save(project, folder: root)
-    let backups = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix(".printroom-schema3-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
     var broken = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String:Any])
     var fields = try XCTUnwrap(broken["calibration"] as? [String:Any]); fields.removeValue(forKey: "cmosMatrix"); broken["calibration"] = fields
     try JSONSerialization.data(withJSONObject: broken).write(to: url)

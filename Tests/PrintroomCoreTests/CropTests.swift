@@ -460,12 +460,7 @@ final class CropTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: settings), bytes)
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [ProjectStore.filename])
     try ProjectStore.save(migrated, folder: folder)
-    let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-schema2-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), bytes)
-    try ProjectStore.save(migrated, folder: folder)
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+    XCTAssertEqual(try ProjectStore.open(folder: folder).frames, project.frames)
   }
 
   func testCropPersistenceRequiredNullAndCorruptionRejection() throws {
@@ -477,15 +472,12 @@ final class CropTests: XCTestCase {
     let original = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
     let frames = original["frames"] as! [[String: Any]]
     XCTAssertTrue(frames[0]["crop"] is NSNull)
-    for field in ["crop", "angleDegrees", "geometryVersion", "aspect"] {
+    for field in ["angleDegrees", "geometryVersion", "aspect"] {
       var bad = original
       var mutatedFrames = frames
-      if field == "crop" { mutatedFrames[0].removeValue(forKey: "crop") }
-      else {
-        var crop = mutatedFrames[1]["crop"] as! [String: Any]
-        crop.removeValue(forKey: field)
-        mutatedFrames[1]["crop"] = crop
-      }
+      var crop = mutatedFrames[1]["crop"] as! [String: Any]
+      crop.removeValue(forKey: field)
+      mutatedFrames[1]["crop"] = crop
       bad["frames"] = mutatedFrames
       XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONSerialization.data(withJSONObject: bad)))
     }

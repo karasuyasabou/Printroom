@@ -20,6 +20,7 @@ public struct AutoCropSeed: Sendable {
   var baseDensity: Double = 0
   var sourceWidth: Int? = nil
   var sourceHeight: Int? = nil
+  public var filmType: FilmType = .negative
   fileprivate var score: Double { let e = evidence.sorted(); return e[1] + e[2] + e[3] + 0.4 * e[0] }
 }
 
@@ -34,9 +35,10 @@ public struct AutoCropAnalysis: Sendable {
   var baseDensity: Double = 0
   var sourceWidth: Int? = nil
   var sourceHeight: Int? = nil
+  public var filmType: FilmType = .negative
   public var seed: AutoCropSeed { AutoCropSeed(width: width, height: height, angle: seedAngle, edges: seedEdges,
     evidence: seedEvidence, candidates: candidates, sourceAspect: sourceAspect, baseDensity: baseDensity,
-    sourceWidth: sourceWidth, sourceHeight: sourceHeight) }
+    sourceWidth: sourceWidth, sourceHeight: sourceHeight, filmType: filmType) }
   fileprivate var seedScore: Double { let e = seedEvidence.sorted(); return e[1] + e[2] + e[3] + 0.4 * e[0] }
 }
 
@@ -60,7 +62,9 @@ public struct AutoCropResult: Sendable {
 public enum AutoCropAnalyzer {
   public static let version = "roll-edge-v6"
   public static func prepare(_ image: LinearImage, seed: AutoCropSeed? = nil,
-                            sourceWidth: Int? = nil, sourceHeight: Int? = nil) throws -> AutoCropAnalysis {
+                            sourceWidth: Int? = nil, sourceHeight: Int? = nil,
+                            filmType: FilmType? = nil) throws -> AutoCropAnalysis {
+    let resolvedFilmType = filmType ?? seed?.filmType ?? .negative
     guard image.width > 0, image.height > 0,
       image.width <= Int.max / image.height / 3,
       image.samples.count == image.width * image.height * 3 else {
@@ -98,13 +102,14 @@ public enum AutoCropAnalyzer {
       return AutoCropAnalysis(width: w, height: h, density: d, seedAngle: seed.angle,
         seedEdges: seed.edges, seedEvidence: seed.evidence, candidates: seed.candidates,
         sourceAspect: seed.sourceAspect, baseDensity: seed.baseDensity,
-        sourceWidth: seed.sourceWidth, sourceHeight: seed.sourceHeight)
+        sourceWidth: seed.sourceWidth, sourceHeight: seed.sourceHeight,
+        filmType: resolvedFilmType)
     }
     let searchStart = PerformanceTrace.begin()
     defer { PerformanceTrace.end("autocrop.search", searchStart) }
     let ranges = [(Double(w) * 0.025, Double(w) * 0.18), (Double(w) * 0.82, Double(w) * 0.99),
                   (Double(h) * 0.015, Double(h) * 0.14), (Double(h) * 0.86, Double(h) * 0.995)]
-    var best = AutoCropAnalysis(width: w, height: h, density: d, seedAngle: 0, seedEdges: [], seedEvidence: [0,0,0,0])
+    var best = AutoCropAnalysis(width: w, height: h, density: d, seedAngle: 0, seedEdges: [], seedEvidence: [0,0,0,0], filmType: resolvedFilmType)
     var evaluated: [Int: AutoCropAnalysis] = [:]
     func evaluate(_ step: Int) throws {
       guard evaluated[step] == nil else { return }
@@ -114,12 +119,12 @@ public enum AutoCropAnalyzer {
       for side in 0..<4 {
         var winner = -Double.infinity, position = ranges[side].0
         for p in stride(from: ranges[side].0, to: ranges[side].1, by: 0.5) {
-          let score = profile(d, width: w, height: h, angle: angle, side: side, position: p)
+          let score = profile(d, width: w, height: h, angle: angle, side: side, position: p, filmType: resolvedFilmType)
           if score > winner { winner = score; position = p }
         }
         edges.append(position); evidence.append(winner)
       }
-      let candidate = AutoCropAnalysis(width: w, height: h, density: d, seedAngle: angle, seedEdges: edges, seedEvidence: evidence)
+      let candidate = AutoCropAnalysis(width: w, height: h, density: d, seedAngle: angle, seedEdges: edges, seedEvidence: evidence, filmType: resolvedFilmType)
       evaluated[step] = candidate
     }
     // Keep the original position grid and full along-edge support. Refine the
@@ -138,12 +143,13 @@ public enum AutoCropAnalyzer {
       let candidate = evaluated[step]!
       if candidate.seedScore > bestScore { best = candidate; bestScore = candidate.seedScore }
     }
-    let detected = try edgeCandidates(d, width: w, height: h, angle: best.seedAngle, ranges: ranges)
+    let detected = try edgeCandidates(d, width: w, height: h, angle: best.seedAngle, ranges: ranges, filmType: resolvedFilmType)
     best.sourceAspect = Double(sourceWidth ?? image.width) / Double(sourceHeight ?? image.height)
     best.sourceWidth = sourceWidth
     best.sourceHeight = sourceHeight
     best.candidates = detected.candidates
     best.baseDensity = detected.base
+    best.filmType = resolvedFilmType
     return best
   }
 
@@ -250,12 +256,12 @@ public enum AutoCropAnalyzer {
   }
 
   private static func edgeCandidates(_ d: [Float], width: Int, height: Int, angle: Double,
-                                     ranges: [(Double, Double)]) throws -> (candidates: [[AutoCropEdgeCandidate]], base: Double) {
+                                     ranges: [(Double, Double)], filmType: FilmType = .negative) throws -> (candidates: [[AutoCropEdgeCandidate]], base: Double) {
     var result = [[AutoCropEdgeCandidate]]()
     for side in 0..<4 {
       try Task.checkCancellation()
       let positions = Array(stride(from: ranges[side].0, to: ranges[side].1, by: 0.5))
-      let scores = positions.map { profile(d, width: width, height: height, angle: angle, side: side, position: $0) }
+      let scores = positions.map { profile(d, width: width, height: height, angle: angle, side: side, position: $0, filmType: filmType) }
       // Include search-band endpoints and plateau peaks; deterministic tie order.
       let peaks = positions.indices.filter { i in
         scores[i] >= 0.08 && (i == 0 || scores[i] >= scores[i - 1])
@@ -266,7 +272,7 @@ public enum AutoCropAnalyzer {
         let position = positions[peak]
         if candidates.contains(where: { abs($0.position - position) < 3 }) { continue }
         candidates.append(measureEdge(d, width: width, height: height, angle: angle,
-                                      side: side, position: position, support: scores[peak]))
+                                      side: side, position: position, support: scores[peak], filmType: filmType))
         if candidates.count == 8 { break }
       }
       result.append(candidates)
@@ -291,9 +297,11 @@ public enum AutoCropAnalyzer {
   /// Shared measurements for candidate selection and continuous position fitting.
   /// The frame's reference base is estimated once and never follows the moving box.
   private static func measureEdge(_ d: [Float], width: Int, height: Int, angle: Double,
-                                  side: Int, position: Double, support: Double? = nil) -> AutoCropEdgeCandidate {
+                                  side: Int, position: Double, support: Double? = nil,
+                                  filmType: FilmType = .negative) -> AutoCropEdgeCandidate {
     let c = cos(angle * .pi / 180), s = sin(angle * .pi / 180)
     let vertical = side < 2, sign = side == 0 || side == 2 ? 1.0 : -1.0
+    let polarity = filmType == .reversal ? -1.0 : 1.0
     let count = vertical ? 85 : 120
     let extent = vertical ? Double(height) * 0.38 : Double(width) * 0.37
     let nx = vertical ? c : -s, ny = vertical ? s : c
@@ -316,10 +324,10 @@ public enum AutoCropAnalyzer {
         let i8 = Double(sample(pixels, width, height, x + ox * 8, y + oy * 8))
         outside.append(o4); outside.append(o6); outside.append(o8)
         spreads.append(max(o4, o6, o8) - min(o4, o6, o8))
-        rise += min(1, max(0, (median3(i4, i6, i8) - median3(o4, o6, o8)) / 0.22))
+        rise += min(1, max(0, polarity * (median3(i4, i6, i8) - median3(o4, o6, o8)) / 0.22))
       }
     }
-    let strength = support ?? profile(d, width: width, height: height, angle: angle, side: side, position: position)
+    let strength = support ?? profile(d, width: width, height: height, angle: angle, side: side, position: position, filmType: filmType)
     return AutoCropEdgeCandidate(position: position, baseDensity: median(outside),
       weight: strength * exp(-median(spreads) / 0.2) * rise / Double(count))
   }
@@ -417,7 +425,7 @@ public enum AutoCropAnalyzer {
     func evidence(_ v: [Double]) -> [Double] {
       [v[0] - w / 2, v[0] + w / 2, v[1] - h / 2, v[1] + h / 2].enumerated().map {
         profile(analysis.density, width: analysis.width, height: analysis.height,
-                angle: v[2], side: $0.offset, position: $0.element)
+                angle: v[2], side: $0.offset, position: $0.element, filmType: analysis.filmType)
       }
     }
     func cost(_ v: [Double]) -> Double {
@@ -426,7 +434,7 @@ public enum AutoCropAnalyzer {
       guard fitsSource(v) else { return 1_000_000 }
       let scores = [v[0] - w / 2, v[0] + w / 2, v[1] - h / 2, v[1] + h / 2].enumerated().map {
         measureEdge(analysis.density, width: analysis.width, height: analysis.height,
-          angle: v[2], side: $0.offset, position: $0.element).supported(by: analysis.baseDensity)
+          angle: v[2], side: $0.offset, position: $0.element, filmType: analysis.filmType).supported(by: analysis.baseDensity)
       }.sorted()
       return -(scores[1] + scores[2] + scores[3] + 0.55 * scores[0])
     }
@@ -484,9 +492,10 @@ public enum AutoCropAnalyzer {
   }
 
   private static func profile(_ d: [Float], width: Int, height: Int, angle: Double,
-                              side: Int, position: Double) -> Double {
+                              side: Int, position: Double, filmType: FilmType = .negative) -> Double {
     let c = cos(angle * .pi / 180), s = sin(angle * .pi / 180)
     let vertical = side < 2, sign = side == 0 || side == 2 ? 1.0 : -1.0
+    let polarity: Float = filmType == .reversal ? -1 : 1
     let count = vertical ? 170 : 240
     let extent = vertical ? Double(height) * 0.38 : Double(width) * 0.37
     let nx = vertical ? c : -s, ny = vertical ? s : c
@@ -498,10 +507,10 @@ public enum AutoCropAnalyzer {
         let u = vertical ? position - midX : along
         let v = vertical ? along : position - midY
         let x = midX + c * u - s * v, y = midY + s * u + c * v
-        let delta = sample(pixels, width, height, x + sign * nx * 2, y + sign * ny * 2)
-          - sample(pixels, width, height, x - sign * nx * 2, y - sign * ny * 2)
-        let fine = sample(pixels, width, height, x + sign * nx * 0.6, y + sign * ny * 0.6)
-          - sample(pixels, width, height, x - sign * nx * 0.6, y - sign * ny * 0.6)
+        let delta = polarity * (sample(pixels, width, height, x + sign * nx * 2, y + sign * ny * 2)
+          - sample(pixels, width, height, x - sign * nx * 2, y - sign * ny * 2))
+        let fine = polarity * (sample(pixels, width, height, x + sign * nx * 0.6, y + sign * ny * 0.6)
+          - sample(pixels, width, height, x - sign * nx * 0.6, y - sign * ny * 0.6))
         sum += 0.55 * min(1, max(0, delta / 0.22)) + 0.45 * min(1, max(0, fine / 0.9))
       }
     }

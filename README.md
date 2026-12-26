@@ -4,10 +4,10 @@
 
 <h1 align="center">Printroom</h1>
 
-<p align="center">面向翻拍与扫描底片的桌面负片调色工具，支持 macOS 与 Windows。</p>
+<p align="center">面向翻拍与扫描底片的桌面负片与反转片调色工具，支持 macOS 与 Windows。</p>
 
 <p align="center">
-  <a href="https://github.com/karasuyasabou/Printroom/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Release-v1.1.0-4A4A4A?style=flat-square" alt="最新版本 v1.1.0"></a>
+  <a href="https://github.com/karasuyasabou/Printroom/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Release-v1.2.0-4A4A4A?style=flat-square" alt="最新版本 v1.2.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-C4A462?style=flat-square" alt="GPL-3.0-only"></a>
 </p>
 
@@ -30,18 +30,19 @@ Printroom 按“一卷底片”来组织后期流程。它在密度域完成负�
 - **以卷为单位管理**：直接打开存放整卷底片的文件夹，支持线性 8-bit / 16-bit RGB TIFF 以及主流相机 RAW（经由 Adobe DNG Converter 转换），编辑记录自动保存，随时接着调。
 - **密度域去色罩与配光**：提供卷级 CMOS 矩阵与密度矩阵（数字 mask）、片基取样对齐，以及整卷色罩分析；逐张支持简易模式（曝光 / 色温 / 色调）与 RGB Timing、RGB Contrast 和中性点吸管。
 - **电影印片外观**：内置 Kodak 2383 与 Fujifilm 3513DI 两款 Cineon Log LUT，还原接近传统印片的明暗曲线与色彩过渡。
-- **顺手的批处理与导出**：支持整卷自动裁剪、手动微调、齿孔置白、多选同步与整组撤销；可导出 16-bit TIFF 或 JPG，可选 Display P3、sRGB、Adobe RGB、ProPhoto RGB 与 Rec. 2020 色彩空间。
+- **反转片密度管线**：支持在胶卷级别切换反转片模式，提供黑边采样、白点校准、自动白点/自动曝光分析与高光柔和过渡。
+- **顺手的批处理与导出**：支持整卷自动裁剪、手动微调、逐帧排除（`X`）、齿孔置白、多选同步与整组撤销；可导出 16-bit TIFF 或 JPG，可选 Display P3、sRGB、Adobe RGB、ProPhoto RGB 与 Rec. 2020 色彩空间。
 
 ## 下载与安装
 
-前往 Release 页面下载最新版本：[Printroom v1.1.0](https://github.com/karasuyasabou/Printroom/releases/tag/v1.1.0)
+前往 Release 页面下载最新版本：[Printroom v1.2.0](https://github.com/karasuyasabou/Printroom/releases/tag/v1.2.0)
 
 - **macOS**（需要 macOS 14 及以上）
-  - Apple Silicon（M 系列芯片）：`Printroom-v1.1.0-macOS-arm64.zip`
-  - Intel：`Printroom-v1.1.0-macOS-x86_64.zip`
+  - Apple Silicon（M 系列芯片）：`Printroom-v1.2.0-macOS-arm64.zip`
+  - Intel：`Printroom-v1.2.0-macOS-x86_64.zip`
   - 解压后把 `Printroom.app` 拖进“应用程序”即可。由于暂未签名和公证，首次打开如遇系统拦截，在“系统设置 → 隐私与安全性”里点击“仍要打开”即可。
 - **Windows**（64 位）
-  - 下载 `Printroom-v1.1.0-Windows-x64.zip`，解压后直接运行 `Printroom.exe`（免安装便携版）。首次启动若触发 SmartScreen 提示，点“更多信息 → 仍要运行”即可。
+  - 下载 `Printroom-v1.2.0-Windows-x64.zip`，解压后直接运行 `Printroom.exe`（免安装便携版）。首次启动若触发 SmartScreen 提示，点“更多信息 → 仍要运行”即可。
 
 > **关于 RAW 格式**：直接导入线性 TIFF 无需额外依赖；如果要导入相机 RAW（含 DNG），需要先在本机安装免费的 [Adobe DNG Converter](https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html)。
 
@@ -103,7 +104,7 @@ cd Printroom
 ```
 
 - **macOS**（需要 Xcode 命令行工具与 Swift 6）：执行 `scripts/build-app.sh`，产物位于 `output/Printroom.app`；也可以直接用 Xcode 打开 `Package.swift`。
-- **Windows**（需要 Swift 6、MSVC 与 .NET 8 SDK）：执行 `pwsh -File scripts/build-win-app.ps1`，产物位于 `output/Printroom-Windows-x64/` 与 `output/Printroom-v1.1.0-Windows-x64.zip`。
+- **Windows**（需要 Swift 6、MSVC 与 .NET 8 SDK）：执行 `pwsh -File scripts/build-win-app.ps1`，产物位于 `output/Printroom-Windows-x64/` 与 `output/Printroom-v1.2.0-Windows-x64.zip`。
 
 开发规范与测试流程见 [参与开发](CONTRIBUTING.md)。使用中遇到 Bug 或有想法，欢迎提 [Issue](https://github.com/karasuyasabou/Printroom/issues)。
 

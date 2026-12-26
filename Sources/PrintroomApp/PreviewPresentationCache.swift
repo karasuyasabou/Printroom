@@ -5,8 +5,11 @@ import PrintroomCore
 struct PreviewPresentationKey: Equatable {
   let source: SourceStamp
   let frameID: UUID
+  var filmType: FilmType = .negative
   let calibration: FilmCalibration
+  var reversalCalibration: ReversalCalibration = .init()
   let adjustments: FrameAdjustments
+  var reversalAdjustments: ReversalFrameAdjustments = .init()
   let orientation: FrameOrientation
   let crop: FrameCrop?
   let stage: PipelineStage

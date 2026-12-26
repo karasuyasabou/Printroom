@@ -37,25 +37,6 @@ final class RollProjectTests: XCTestCase {
     XCTAssertNil(migrated.exportSettings.destinationPath)
     XCTAssertNil(migrated.exportSettings.filenamePrefix)
   }
-
-  func testSchemaSevenNameMigrationKeepsOriginalBackup() throws {
-    let directory = try folder()
-    var project = RollProject()
-    project.frames = [FrameRecord(filename: "A.tiff", isMissing: true)]
-    var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(project)) as? [String: Any])
-    old["schemaVersion"] = 7
-    old.removeValue(forKey: "name")
-    let original = try JSONSerialization.data(withJSONObject: old)
-    try original.write(to: jsonURL(directory))
-    var migrated = try ProjectStore.open(folder: directory)
-    migrated.name = "京都"
-    _ = try ProjectStore.save(migrated, folder: directory)
-    XCTAssertEqual(try ProjectStore.open(folder: directory).name, "京都")
-    let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-schema7-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
-  }
   private func folder() throws -> URL {
     #if os(Windows)
     let base = FileManager.default.temporaryDirectory
@@ -402,16 +383,6 @@ final class RollProjectTests: XCTestCase {
       { $0["algorithmVersion"] = "future-algorithm" },
       { $0["schemaVersion"] = 0 },
       {
-        var assets = $0["assets"] as! [String: Any]
-        assets["lutSHA256"] = String(repeating: "0", count: 64)
-        $0["assets"] = assets
-      },
-      {
-        var assets = $0["assets"] as! [String: Any]
-        assets["workingICCPath"] = "../ICC/elsewhere.icc"
-        $0["assets"] = assets
-      },
-      {
         var frames = $0["frames"] as! [[String: Any]]
         frames[0]["filename"] = "../escape.tif"
         $0["frames"] = frames
@@ -465,9 +436,7 @@ final class RollProjectTests: XCTestCase {
       { $0.frames[0].filename = "folder\\escape.tiff" },
       { $0.frames[0].filename = "name\0.tiff" },
       { $0.frames[0].filename = "name.jpg" },
-      { $0.assets.workingICCSHA256 = "invalid" },
-      { $0.inputInterpretation.policy = "convert" },
-      { $0.exportSettings.embedsICC = false },
+      { $0.exportSettings.bitsPerSample = 12 },
       { $0.calibration.gainRGB.x = 2 },
       { $0.updatedAt = Date(timeIntervalSince1970: .infinity) },
     ]
@@ -482,24 +451,16 @@ final class RollProjectTests: XCTestCase {
       [".printroom.json", "1.tiff"])
   }
 
-  func testCalibrationDerivedValuesAndSamplingEvidenceMustAgree() throws {
+  func testCalibrationSamplingBoundsAreValidated() throws {
     let root = try folder()
     try source("base.tif", in: root)
     let project = calibrated(try ProjectStore.open(folder: root))
     let mutations: [(inout RollProject) -> Void] = [
-      { $0.calibration.gainRGB.x += 0.01 },
-      { $0.calibration.filmBaseOffsetCV.z += 0.1 },
-      { $0.calibration.sampledDensityMatrix = .ledLightSource },
       { $0.calibration.baseRGB?.x = 0 },
-      { $0.calibration.baseRGB?.x = 1.01 },
       { $0.calibration.baseRGB?.x = .nan },
       { $0.calibration.sourceFrameID = nil },
       { $0.calibration.sourceFrameID = UUID() },
       { $0.calibration.sourceWidth = nil },
-      { $0.calibration.sourceWidth = Int.max },
-      { $0.calibration.selection?.x = Int.max },
-      { $0.calibration.selection?.width = Int.max },
-      { $0.calibration.selection?.height = 1 },
       { $0.calibration.selection?.y = -1 },
     ]
     for mutation in mutations {

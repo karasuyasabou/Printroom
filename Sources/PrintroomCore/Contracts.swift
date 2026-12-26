@@ -1,9 +1,65 @@
 import Foundation
 
-let migratingLegacyMatrices = CodingUserInfoKey(rawValue: "printroom.migratingLegacyMatrices")!
-
 public let algorithmVersion = "printroom-density-v6"
+public let reversalAlgorithmVersion = "printroom-reversal-density-v1"
+public let reversalMidGrayDensity: Float = 1.05
+public let reversalDefaultGammaView: Float = 0.70
+public let reversalMinDeltaD: Float = 0.05
+public let reversalHistogramMaxDensity: Float = 4.0
 public let contrastPivotCV: Int = 685
+
+public enum FilmType: String, CaseIterable, Codable, Sendable {
+  case negative, reversal
+  public var label: String { self == .negative ? "负片" : "反转片" }
+  public var algorithmVersion: String {
+    self == .negative ? PrintroomCore.algorithmVersion : PrintroomCore.reversalAlgorithmVersion
+  }
+}
+
+public struct ReversalFrameAdjustments: Codable, Equatable, Sendable {
+  public static let exposureRange: ClosedRange<Float> = -2.0...2.0
+  public static let timingRange: ClosedRange<Float> = -1.0...1.0
+  public static let contrastRange: ClosedRange<Float> = 0.25...4.0
+  public var exposure: Float = 0
+  public var red: Float = 0
+  public var green: Float = 0
+  public var blue: Float = 0
+  public var contrast: Float = 1
+  public init(exposure: Float = 0, red: Float = 0, green: Float = 0, blue: Float = 0, contrast: Float = 1) {
+    self.exposure = exposure
+    self.red = red
+    self.green = green
+    self.blue = blue
+    self.contrast = contrast
+  }
+  public var timingOffsetD: SIMD3<Float> {
+    SIMD3(red - exposure, green - exposure, blue - exposure)
+  }
+}
+
+public struct ReversalCalibration: Codable, Equatable, Sendable {
+  public static let midGrayDensity: Float = reversalMidGrayDensity
+  public static let defaultGammaView: Float = reversalDefaultGammaView
+  public static let minDeltaD: Float = reversalMinDeltaD
+  public static let rollOffsetRange: ClosedRange<Float> = -1.5...1.5
+  public static let gammaViewRange: ClosedRange<Float> = 0.2...2.0
+  public var cmosMatrix: MatrixPreset = .identity
+  public var sampledCMOSMatrix: MatrixPreset = .identity
+  public var borderLinearRGB: SIMD3<Float>?
+  public var borderDensity: SIMD3<Float>?
+  public var neutralDensity: SIMD3<Float>?
+  public var rollOffsetD = SIMD3<Float>(repeating: 0)
+  public var fadeGain = SIMD3<Float>(repeating: 1)
+  public var gammaView: Float = defaultGammaView
+  public var sourceFrameID: UUID?
+  public var selection: PixelRect?
+  public var sourceWidth: Int?
+  public var sourceHeight: Int?
+  public var hasBorder: Bool { borderLinearRGB != nil && borderDensity != nil }
+  public var hasRollNeutral: Bool { neutralDensity != nil }
+  public var isCalibrated: Bool { hasBorder && hasRollNeutral }
+  public init() {}
+}
 public enum PipelineStage: Int, CaseIterable, Codable, Sendable {
   case l0, l1, l2, d0, d1, d2, d3, final
   public var label: String { ["L0", "L1", "L2", "D0", "D1", "D2", "D3", "Final"][rawValue] }
@@ -104,31 +160,11 @@ public struct FilmCalibration: Codable, Equatable, Sendable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let decodedMatrix = try c.decodeIfPresent(MatrixPreset.self, forKey: .matrix)
     let decodedCMOS = try c.decodeIfPresent(MatrixPreset.self, forKey: .cmosMatrix)
-    // A partially written project may contain only one side of the pair.
-    // Keep that value for both roles; use Identity only when neither exists.
     let present = decodedMatrix ?? decodedCMOS ?? .identity
     matrix = decodedMatrix ?? present
-    if decoder.userInfo[migratingLegacyMatrices] as? Bool == true {
-      // Legacy projects only stored one matrix (the density matrix). Reuse
-      // that value for CMOS as well instead of silently introducing Identity.
-      // This keeps a non-Identity legacy selection active after migration.
-      guard present.isBuiltIn else {
-        throw PrintroomError.invalid("旧项目含有未定义的自定义矩阵设置。")
-      }
-      matrix = present
-      cmosMatrix = present
-      sampledCMOSMatrix = present
-      sampledDensityMatrix = present
-    } else {
-      // Matrix files from intermediate builds may contain only one of the
-      // paired values. When that happens, use the value that is present on
-      // the other side; Identity is only used when neither side has a value.
-      cmosMatrix = decodedCMOS ?? matrix
-      let decodedSampledDensity = try c.decodeIfPresent(MatrixPreset.self, forKey: .sampledDensityMatrix)
-      sampledDensityMatrix = decodedSampledDensity ?? matrix
-      let decodedSampledCMOS = try c.decodeIfPresent(MatrixPreset.self, forKey: .sampledCMOSMatrix)
-      sampledCMOSMatrix = decodedSampledCMOS ?? cmosMatrix
-    }
+    cmosMatrix = decodedCMOS ?? matrix
+    sampledDensityMatrix = try c.decodeIfPresent(MatrixPreset.self, forKey: .sampledDensityMatrix) ?? matrix
+    sampledCMOSMatrix = try c.decodeIfPresent(MatrixPreset.self, forKey: .sampledCMOSMatrix) ?? cmosMatrix
     baseRGB = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .baseRGB)
     gainRGB = try c.decode(SIMD3<Float>.self, forKey: .gainRGB)
     filmBaseOffsetCV = try c.decode(SIMD3<Float>.self, forKey: .filmBaseOffsetCV)

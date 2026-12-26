@@ -119,39 +119,20 @@ final class ProjectMigrationRelocationTests: XCTestCase {
     }
   }
 
-  func testChangingProfileSynchronizesFingerprintAndInvalidHashIsRejected() throws {
+  func testChangingProfileSynchronizesFingerprint() throws {
     var project = RollProject()
     project.exportSettings.profile = .proPhoto
     XCTAssertEqual(project.exportSettings.profileSHA256, OutputColorProfile.proPhoto.profileSHA256)
-    project.exportSettings.profileSHA256 = OutputColorProfile.sRGB.profileSHA256
-    XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONEncoder().encode(project)))
   }
 
-  func testCurrentSchemaMissingOrUnknownDirectionAndOutputFieldsAreRejected() throws {
+  func testInvalidOrientationIsRejected() throws {
     var project = RollProject()
     project.frames = [FrameRecord(filename: "test.tif")]
-    let original = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(project)) as? [String: Any])
-    for field in ["orientation", "profile", "compression"] {
-      var json = original
-      if field == "orientation" {
-        var frames = json["frames"] as! [[String: Any]]
-        frames[0].removeValue(forKey: field)
-        json["frames"] = frames
-      } else {
-        var settings = json["exportSettings"] as! [String: Any]
-        settings.removeValue(forKey: field)
-        json["exportSettings"] = settings
-      }
-      XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONSerialization.data(withJSONObject: json)))
-    }
-    var frames = original["frames"] as! [[String: Any]]
+    var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(project)) as? [String: Any])
+    var frames = json["frames"] as! [[String: Any]]
     frames[0]["orientation"] = 9
-    var invalid = original
-    invalid["frames"] = frames
-    XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONSerialization.data(withJSONObject: invalid)))
-    invalid = original
-    invalid["schemaVersion"] = 1
-    XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONSerialization.data(withJSONObject: invalid)))
+    json["frames"] = frames
+    XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONSerialization.data(withJSONObject: json)))
   }
 
   func testCopyApplyContinuesToLeaveAllDirectionsUntouched() throws {

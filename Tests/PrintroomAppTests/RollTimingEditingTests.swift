@@ -122,7 +122,8 @@ struct RollTimingEditingTests {
     let shift = Double(t.red + t.green + t.blue) / 3
     for i in [0, 2, 3] {
       let cv = 95 - 500 * log10(Double(levels[i]) / 22000)
-      let expected = Int(min(512, max(0, (685 - cv - shift).rounded())))
+      let raw = min(660 - cv - shift, 695 - cv - Double(max(t.red, max(t.green, t.blue))))
+      let expected = Int(min(512, max(-512, raw.rounded())))
       #expect(result.masters[p.frames[i].id] == expected)
     }
   }
@@ -242,7 +243,7 @@ struct RollTimingEditingTests {
     #expect(again.timing == t)
     let exposed = try await RollTimingService.run(project: p, folder: folder, assets: assets, autoExposure: true) { _ in }
     #expect(exposed.timing == t)
-    #expect(exposed.masters[p.frames[1].id] == 0)
+    #expect(exposed.masters[p.frames[1].id] == -25)
     #expect(result.masters.isEmpty)
     #expect(result.sources.count == 1)
   }

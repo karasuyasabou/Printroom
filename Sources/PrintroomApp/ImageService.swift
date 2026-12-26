@@ -121,6 +121,45 @@ actor ImageService {
     return calibration
   }
 
+  func sampleReversalBorder(
+    _ url: URL, rect: PixelRect, frameID: UUID, cmosMatrix: MatrixPreset = .identity,
+    existing: ReversalCalibration? = nil
+  ) throws -> ReversalCalibration {
+    try Task.checkCancellation()
+    let identity = try SourceStamp(url: url)
+    let metadata = try autoreleasepool { try SourceImageIO.metadata(url: url) }
+    let image = try autoreleasepool { try SourceImageIO.readRegion(url: url, rect: rect) }
+    let local = PixelRect(x: 0, y: 0, width: image.width, height: image.height)
+    try Task.checkCancellation()
+    var calibration = try ReversalPipeline.calibrateBorder(
+      image: image, rect: local, sourceFrameID: frameID, cmosMatrix: cmosMatrix, existing: existing)
+    calibration.selection = rect
+    calibration.sourceWidth = metadata.width
+    calibration.sourceHeight = metadata.height
+    try Task.checkCancellation()
+    guard identity == (try SourceStamp(url: url)) else {
+      throw PrintroomError.invalid("采样期间源图像已改变，请重新采样")
+    }
+    return calibration
+  }
+
+  func sampleReversalWhitePoint(
+    _ url: URL, rect: PixelRect, existing: ReversalCalibration
+  ) throws -> ReversalCalibration {
+    try Task.checkCancellation()
+    let identity = try SourceStamp(url: url)
+    let image = try autoreleasepool { try SourceImageIO.readRegion(url: url, rect: rect) }
+    let local = PixelRect(x: 0, y: 0, width: image.width, height: image.height)
+    try Task.checkCancellation()
+    let calibration = try ReversalPipeline.calibrateWhitePoint(
+      image: image, rect: local, calibration: existing)
+    try Task.checkCancellation()
+    guard identity == (try SourceStamp(url: url)) else {
+      throw PrintroomError.invalid("采样期间源图像已改变，请重新采样")
+    }
+    return calibration
+  }
+
   private func previewEntry(_ url: URL, maxDimension: Int) throws -> Entry {
     try Task.checkCancellation()
     guard (1...4096).contains(maxDimension) else {

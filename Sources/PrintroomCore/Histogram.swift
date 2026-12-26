@@ -17,26 +17,30 @@ public struct HistogramStatistics: Equatable, Sendable {
   public let stage: PipelineStage
   public let pixelCount: Int
   public let sampleCount: Int
+  public let domainMax: Float
   public var isApproximate: Bool { sampleCount != pixelCount }
   public let isPreview: Bool
   public var unit: String {
     switch stage {
     case .l0, .l1, .l2: "线性透射率（0–1）"
-    case .d0, .d1, .d2, .d3: "归一化密度 N（CV / 1024）"
+    case .d0, .d1, .d2, .d3:
+      domainMax != 1 ? "物理光密度（0–\(String(format: "%.1f", domainMax)) D）" : "归一化密度 N（CV / 1024）"
     case .final: "P3-D65 Gamma 2.6 编码值（0–1）"
     }
   }
 
   /// Whole buffer statistics before presentation color management. Caller must supply the whole
-  /// photograph (possibly a preview), never a visible viewport or source tile. In-range [0,1] samples
-  /// use min(255, floor(value*256)); finite outliers and nonfinite values are reported separately,
+  /// photograph (possibly a preview), never a visible viewport or source tile. In-range [0,domainMax] samples
+  /// use min(255, floor((value/domainMax)*256)); finite outliers and nonfinite values are reported separately,
   /// never folded into edge bins. Pixel values are not clipped or otherwise changed.
   public static func compute(
     _ buffer: PixelBuffer, stage: PipelineStage, isPreview: Bool = true,
+    domainMax: Float = 1.0,
     cancelled: @Sendable () -> Bool = { false }
   ) throws -> HistogramStatistics {
     guard buffer.width > 0, buffer.height > 0, buffer.width <= Int.max / buffer.height,
-      buffer.width * buffer.height == buffer.pixels.count
+      buffer.width * buffer.height == buffer.pixels.count,
+      domainMax.isFinite, domainMax > 0
     else { throw PrintroomError.invalid("直方图像素缓冲区尺寸无效") }
     if cancelled() { throw CancellationError() }
     var channels = [HistogramChannel(), HistogramChannel(), HistogramChannel()]
@@ -46,17 +50,18 @@ public struct HistogramStatistics: Equatable, Sendable {
         let value = pixel[channel]
         if !value.isFinite { channels[channel].nonFinite += 1 }
         else if value < 0 { channels[channel].belowRange += 1 }
-        else if value > 1 { channels[channel].aboveRange += 1 }
+        else if value > domainMax { channels[channel].aboveRange += 1 }
         else {
           if value == 0 { channels[channel].blackEndpoint += 1 }
-          if value == 1 { channels[channel].whiteEndpoint += 1 }
-          channels[channel].bins[min(255, Int(value * 256))] += 1
+          if value == domainMax { channels[channel].whiteEndpoint += 1 }
+          let scaled = domainMax == 1 ? value : value / domainMax
+          channels[channel].bins[min(255, Int(scaled * 256))] += 1
         }
       }
     }
     if cancelled() { throw CancellationError() }
     return Self(channels: channels, stage: stage, pixelCount: buffer.pixels.count,
-                sampleCount: buffer.pixels.count,
+                sampleCount: buffer.pixels.count, domainMax: domainMax,
                 isPreview: isPreview)
   }
 
@@ -64,13 +69,15 @@ public struct HistogramStatistics: Equatable, Sendable {
   /// Counts describe actual samples, never extrapolated full-image counts.
   public static func computePreview(
     _ buffer: PixelBuffer, stage: PipelineStage,
+    domainMax: Float = 1.0,
     cancelled: @Sendable () -> Bool = { false }
   ) throws -> HistogramStatistics {
     guard buffer.width > 0, buffer.height > 0, buffer.width <= Int.max / buffer.height,
-      buffer.width * buffer.height == buffer.pixels.count
+      buffer.width * buffer.height == buffer.pixels.count,
+      domainMax.isFinite, domainMax > 0
     else { throw PrintroomError.invalid("直方图像素缓冲区尺寸无效") }
     guard buffer.pixels.count > 131_072 else {
-      return try compute(buffer, stage: stage, cancelled: cancelled)
+      return try compute(buffer, stage: stage, domainMax: domainMax, cancelled: cancelled)
     }
     let width = (buffer.width - 1) / 4 + 1
     let height = (buffer.height - 1) / 4 + 1
@@ -84,8 +91,8 @@ public struct HistogramStatistics: Equatable, Sendable {
         sampled.pixels.append(buffer.pixels[row + min(x + 2, buffer.width - 1)])
       }
     }
-    let result = try compute(sampled, stage: stage, cancelled: cancelled)
+    let result = try compute(sampled, stage: stage, domainMax: domainMax, cancelled: cancelled)
     return Self(channels: result.channels, stage: stage, pixelCount: buffer.pixels.count,
-      sampleCount: result.sampleCount, isPreview: true)
+      sampleCount: result.sampleCount, domainMax: domainMax, isPreview: true)
   }
 }

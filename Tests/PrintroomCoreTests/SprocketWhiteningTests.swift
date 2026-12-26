@@ -141,10 +141,6 @@ final class SprocketWhiteningTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(try Data(contentsOf: path), bytes)
     loaded.sprocketWhitening = .init(enabled: true, thresholdPercent: 42)
     try ProjectStore.save(loaded, folder: folder)
-    let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-schema8-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), bytes)
     XCTAssertEqual(try ProjectStore.open(folder: folder).sprocketWhitening, loaded.sprocketWhitening)
     loaded.sprocketWhitening.thresholdPercent = 201
     XCTAssertThrowsError(try ProjectStore.decodeSnapshot(JSONEncoder().encode(loaded)))

@@ -29,6 +29,17 @@ static const char *kPrintroomHLSL =
 "  float4 limits;\n"
 "  uint4 wmeta; /* width, groupsX, pad0, pad1 */\n"
 "};\n"
+"cbuffer ReversalParams : register(b2) {\n"
+"  float4 r_cmosR;\n"
+"  float4 r_cmosG;\n"
+"  float4 r_cmosB;\n"
+"  float4 r_rollOffsetD;\n"
+"  float4 r_fadeGain;\n"
+"  float4 r_frameOffsetD;\n"
+"  float4 r_scalars; /* contrast, gammaView, midGray, blackTransmittance */\n"
+"  uint4 r_meta0; /* count, stage, cmos, sourceStage */\n"
+"  uint4 r_meta1; /* groupsX, pad0, pad1, pad2 */\n"
+"};\n"
 "StructuredBuffer<float4> srcBuf : register(t0);\n"
 "StructuredBuffer<float4> lutBuf : register(t1);\n"
 "RWStructuredBuffer<float4> dstBuf : register(u0);\n"
@@ -110,6 +121,61 @@ static const char *kPrintroomHLSL =
 "  float amount = t * t * (3.0f - 2.0f * t);\n"
 "  if (amount == 0.0f) return;\n"
 "  dstBuf[i] = (amount == 1.0f) ? float4(1.0f, 1.0f, 1.0f, 1.0f) : float4(dstBuf[i].xyz + (1.0f - dstBuf[i].xyz) * amount, 1.0f);\n"
+"}\n"
+"[numthreads(256, 1, 1)]\n"
+"void printroomReversalPipeline(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {\n"
+"  uint i = (groupId.y * r_meta1.x + groupId.x) * 256u + localId.x;\n"
+"  if (i >= r_meta0.x) return;\n"
+"  float3 v = srcBuf[i].xyz;\n"
+"  bool valid = all(isFinite3(v));\n"
+"  uint stage = r_meta0.y;\n"
+"  uint cmosOn = r_meta0.z;\n"
+"  uint sourceStage = r_meta0.w;\n"
+"  float contrast = r_scalars.x;\n"
+"  float gammaView = r_scalars.y;\n"
+"  float midGray = r_scalars.z;\n"
+"  float blackT = r_scalars.w;\n"
+"  if (sourceStage < 1u && stage >= 1u && cmosOn == 1u) {\n"
+"    v = float3(dot(r_cmosR.xyz, v), dot(r_cmosG.xyz, v), dot(r_cmosB.xyz, v));\n"
+"  }\n"
+"  valid = valid && all(isFinite3(v));\n"
+"  if (sourceStage < 3u && stage >= 3u) {\n"
+"    v = -log10(max(v, float3(1e-6f, 1e-6f, 1e-6f)));\n"
+"  }\n"
+"  valid = valid && all(isFinite3(v));\n"
+"  if (sourceStage < 4u && stage >= 4u) {\n"
+"    v = midGray + r_fadeGain.xyz * (v + r_rollOffsetD.xyz - midGray);\n"
+"  }\n"
+"  valid = valid && all(isFinite3(v));\n"
+"  if (sourceStage < 5u && stage >= 5u) v += r_frameOffsetD.xyz;\n"
+"  valid = valid && all(isFinite3(v));\n"
+"  if (sourceStage < 6u && stage >= 6u) {\n"
+"    v = midGray + contrast * (v - midGray);\n"
+"  }\n"
+"  valid = valid && all(isFinite3(v));\n"
+"  if (sourceStage < 7u && stage >= 7u) {\n"
+"    float3 expArg = clamp(-gammaView * v, float3(-38.0f, -38.0f, -38.0f), float3(8.0f, 8.0f, 8.0f));\n"
+"    float3 lRaw = pow(float3(10.0f, 10.0f, 10.0f), expArg);\n"
+"    float3 l = max(float3(0.0f, 0.0f, 0.0f), (lRaw - blackT) / max(1e-6f, 1.0f - blackT));\n"
+"    float peak = max(l.x, max(l.y, l.z));\n"
+"    float3 lView = l;\n"
+"    if (peak > 0.80f) {\n"
+"      float headroom = 0.20f;\n"
+"      float u = min((peak - 0.80f) / headroom, 10000.0f);\n"
+"      float u2 = u * u;\n"
+"      float mOut = 0.80f + headroom * (u / sqrt(1.0f + u2));\n"
+"      float alpha = u2 / (u2 + 6.25f);\n"
+"      float3 scaled = l * (mOut / peak);\n"
+"      lView = clamp(scaled + alpha * (float3(mOut, mOut, mOut) - scaled), 0.0f, 1.0f);\n"
+"    }\n"
+"    float invG = 1.0f / 2.6f;\n"
+"    v = float3(\n"
+"      lView.x > 0.0f ? pow(lView.x, invG) : 0.0f,\n"
+"      lView.y > 0.0f ? pow(lView.y, invG) : 0.0f,\n"
+"      lView.z > 0.0f ? pow(lView.z, invG) : 0.0f);\n"
+"  }\n"
+"  if (!valid) v = asfloat(0x7fc00000u).xxx;\n"
+"  dstBuf[i] = float4(v, 1.0f);\n"
 "}\n";
 
 typedef struct {
@@ -125,8 +191,10 @@ struct PRWinGPUDevice {
   ID3D11Device *device;
   ID3D11DeviceContext *context;
   ID3D11ComputeShader *cs_pipeline;
+  ID3D11ComputeShader *cs_reversal_pipeline;
   ID3D11ComputeShader *cs_whitening;
   ID3D11Buffer *cb_params;
+  ID3D11Buffer *cb_reversal_params;
   ID3D11Buffer *cb_whitening;
   CRITICAL_SECTION ctx_lock;
 };
@@ -273,6 +341,7 @@ PRWinGPUDevice *pr_win_gpu_create(char *name_utf8, size_t name_cap, uint32_t *wi
   dev->context = context;
 
   if (compile_cs(device, "printroomPipeline", &dev->cs_pipeline, win_error) != 0 ||
+      compile_cs(device, "printroomReversalPipeline", &dev->cs_reversal_pipeline, win_error) != 0 ||
       compile_cs(device, "printroomSprocketWhitening", &dev->cs_whitening, win_error) != 0) {
     pr_win_gpu_destroy(dev);
     return NULL;
@@ -285,6 +354,10 @@ PRWinGPUDevice *pr_win_gpu_create(char *name_utf8, size_t name_cap, uint32_t *wi
 
   cb_desc.ByteWidth = sizeof(PRWinGPUParams);
   hr = ID3D11Device_CreateBuffer(device, &cb_desc, NULL, &dev->cb_params);
+  if (FAILED(hr)) { set_win_err(win_error, hr); pr_win_gpu_destroy(dev); return NULL; }
+
+  cb_desc.ByteWidth = sizeof(PRWinGPUReversalParams);
+  hr = ID3D11Device_CreateBuffer(device, &cb_desc, NULL, &dev->cb_reversal_params);
   if (FAILED(hr)) { set_win_err(win_error, hr); pr_win_gpu_destroy(dev); return NULL; }
 
   cb_desc.ByteWidth = sizeof(PRWinGPUWhiteningParams);
@@ -312,8 +385,10 @@ PRWinGPUDevice *pr_win_gpu_create(char *name_utf8, size_t name_cap, uint32_t *wi
 void pr_win_gpu_destroy(PRWinGPUDevice *dev) {
   if (!dev) return;
   if (dev->cb_whitening) ID3D11Buffer_Release(dev->cb_whitening);
+  if (dev->cb_reversal_params) ID3D11Buffer_Release(dev->cb_reversal_params);
   if (dev->cb_params) ID3D11Buffer_Release(dev->cb_params);
   if (dev->cs_whitening) ID3D11ComputeShader_Release(dev->cs_whitening);
+  if (dev->cs_reversal_pipeline) ID3D11ComputeShader_Release(dev->cs_reversal_pipeline);
   if (dev->cs_pipeline) ID3D11ComputeShader_Release(dev->cs_pipeline);
   if (dev->context) ID3D11DeviceContext_Release(dev->context);
   if (dev->device) ID3D11Device_Release(dev->device);
@@ -426,6 +501,52 @@ int pr_win_gpu_session_dispatch_pipeline(
   ID3D11ShaderResourceView *null_srvs[2] = { NULL, NULL };
   ID3D11UnorderedAccessView *null_uavs[1] = { NULL };
   ID3D11DeviceContext_CSSetShaderResources(dev->context, 0, 2, null_srvs);
+  ID3D11DeviceContext_CSSetUnorderedAccessViews(dev->context, 0, 1, null_uavs, NULL);
+
+  if (dst_slot == 2) s->stats.density_passes += 1;
+  LeaveCriticalSection(&dev->ctx_lock);
+  return 0;
+}
+
+int pr_win_gpu_session_dispatch_reversal_pipeline(
+    PRWinGPUSession *s,
+    int32_t src_slot,
+    int32_t dst_slot,
+    const PRWinGPUReversalParams *params,
+    uint32_t *win_error) {
+  if (!s || !s->dev || !params || src_slot < 0 || src_slot > 2 || dst_slot < 1 || dst_slot > 2) {
+    set_win_err(win_error, E_INVALIDARG);
+    return -2;
+  }
+  if (!s->slots[src_slot].srv || !s->slots[dst_slot].uav) {
+    set_win_err(win_error, E_INVALIDARG);
+    return -2;
+  }
+
+  PRWinGPUReversalParams local = *params;
+  UINT gx = 1, gy = 1;
+  calc_dispatch(local.count, &gx, &gy);
+  local.groupsX = (uint32_t)gx;
+
+  PRWinGPUDevice *dev = s->dev;
+  EnterCriticalSection(&dev->ctx_lock);
+  ID3D11DeviceContext_UpdateSubresource(dev->context, (ID3D11Resource *)dev->cb_reversal_params, 0, NULL, &local, 0, 0);
+
+  ID3D11ShaderResourceView *srvs[1] = { s->slots[src_slot].srv };
+  ID3D11UnorderedAccessView *uavs[1] = { s->slots[dst_slot].uav };
+  ID3D11Buffer *null_cbs[2] = { NULL, NULL };
+  ID3D11Buffer *cbs[1] = { dev->cb_reversal_params };
+
+  ID3D11DeviceContext_CSSetShader(dev->context, dev->cs_reversal_pipeline, NULL, 0);
+  ID3D11DeviceContext_CSSetConstantBuffers(dev->context, 0, 2, null_cbs);
+  ID3D11DeviceContext_CSSetConstantBuffers(dev->context, 2, 1, cbs);
+  ID3D11DeviceContext_CSSetShaderResources(dev->context, 0, 1, srvs);
+  ID3D11DeviceContext_CSSetUnorderedAccessViews(dev->context, 0, 1, uavs, NULL);
+  ID3D11DeviceContext_Dispatch(dev->context, gx, gy, 1);
+
+  ID3D11ShaderResourceView *null_srvs[1] = { NULL };
+  ID3D11UnorderedAccessView *null_uavs[1] = { NULL };
+  ID3D11DeviceContext_CSSetShaderResources(dev->context, 0, 1, null_srvs);
   ID3D11DeviceContext_CSSetUnorderedAccessViews(dev->context, 0, 1, null_uavs, NULL);
 
   if (dst_slot == 2) s->stats.density_passes += 1;

@@ -12,15 +12,26 @@ final class RollTimingTests: XCTestCase {
       SIMD4(Float($0 & 1), Float(($0 >> 1) & 1), Float(($0 >> 2) & 1), 1)
     })
   }
-  func testAutomaticMasterOnlyAddsExposureAfterSharedRGB() throws {
+  func testAutomaticMasterP98Exposure() throws {
     let timing = TimingParameters(red: 153, green: 78, blue: 43)
-    let shift = Double(153 + 78 + 43) / 3
-    for (value, expected) in [(400.0, Int((685 - 400 - shift).rounded())), (700, 0), (-100, 512)] {
-      let samples = Array(repeating: SIMD3<Float>(repeating: Float(value)), count: 95)
-        + Array(repeating: SIMD3<Float>(repeating: 1100), count: 5)
-      XCTAssertEqual(try RollTiming.automaticMaster(densityCV: samples, timing: timing), expected)
-    }
-    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: [SIMD3(repeating: 684.4)], timing: .init()), 1)
+    // Underexposed uniform frame (P98 = 450) lifts to 660 CV (+210)
+    let underSamples = Array(repeating: SIMD3<Float>(repeating: 450), count: 100)
+    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: underSamples, timing: .init()), 210)
+    // Sky-heavy flat frame (P50 = 500, P98 = 580) lifts cleanly (+80) instead of stalling at 0
+    let flatFrame = Array(repeating: SIMD3<Float>(repeating: 500), count: 95)
+      + Array(repeating: SIMD3<Float>(repeating: 580), count: 5)
+    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: flatFrame, timing: .init()), 80)
+    // Overexposed frame (P98 = 790) pulls back negatively (-130)
+    let overExposed = Array(repeating: SIMD3<Float>(repeating: 600), count: 95)
+      + Array(repeating: SIMD3<Float>(repeating: 790), count: 5)
+    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: overExposed, timing: .init()), -130)
+    // Saturated peak channel (P98 mean = 600, P98 peak = 740) is capped at 695 CV (-45)
+    let vivid = Array(repeating: SIMD3<Float>(repeating: 400), count: 95)
+      + Array(repeating: SIMD3<Float>(740, 530, 530), count: 5)
+    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: vivid, timing: .init()), -45)
+    // Bounds clamping to [-512, 512]
+    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: [SIMD3(repeating: -200)], timing: .init()), 512)
+    XCTAssertEqual(try RollTiming.automaticMaster(densityCV: [SIMD3(repeating: 1500)], timing: .init()), -512)
     XCTAssertThrowsError(try RollTiming.automaticMaster(densityCV: [], timing: timing))
     XCTAssertThrowsError(try RollTiming.automaticMaster(densityCV: [SIMD3(repeating: .nan)], timing: timing))
   }

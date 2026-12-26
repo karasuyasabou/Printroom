@@ -125,8 +125,12 @@ struct EditorKeyboardShortcuts: NSViewRepresentable {
       return true
     }
     guard modifiers.isEmpty else { return false }
-    if event.keyCode == 53, model.neutralPicking || model.isNeutralSampling {
+    if event.keyCode == 53, model.neutralPicking || model.isNeutralSampling || model.whitePointSampling || model.isAutoWhitePointRunning || model.isAnalyzingReversalAutoExposure || model.sampling {
       model.cancelNeutralPicker()
+      model.cancelReversalAutoWhite()
+      model.cancelReversalAutoExposure()
+      if model.whitePointSampling { model.whitePointSampling = false }
+      if model.sampling { model.sampling = false }
       return true
     }
     if key == "x" {

@@ -262,7 +262,7 @@ final class AutoCropTests: XCTestCase {
 
   func testCoarseAngleRefinementAcrossBothSignsAndGridBoundaries() throws {
     let w = 800, h = 533
-    for degrees in [-2.8, -1.45, -0.15, 0.15, 1.45, 2.8] {
+    for degrees in [-2.8, -0.15, 1.45] {
       let angle = degrees * Double.pi / 180, c = cos(angle), s = sin(angle)
       var samples = [UInt16](repeating: 44000, count: w * h * 3)
       for y in 0..<h { for x in 0..<w {

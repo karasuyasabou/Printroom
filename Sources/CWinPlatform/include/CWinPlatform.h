@@ -64,6 +64,14 @@ typedef struct {
 } PRWinGPUParams;
 
 typedef struct {
+  float cmosR[4], cmosG[4], cmosB[4];
+  float rollOffsetD[4], fadeGain[4], frameOffsetD[4];
+  float contrast, gammaView, midGray, blackTransmittance;
+  uint32_t count, stage, cmos, sourceStage;
+  uint32_t groupsX, pad0, pad1, pad2;
+} PRWinGPUReversalParams;
+
+typedef struct {
   float mapX[4], mapY[4], limits[4];
   uint32_t width, groupsX, pad0, pad1;
 } PRWinGPUWhiteningParams;
@@ -100,6 +108,13 @@ int pr_win_gpu_session_dispatch_pipeline(
     int32_t src_slot, /* 0=src, 2=d1 */
     int32_t dst_slot, /* 1=dst, 2=d1 */
     const PRWinGPUParams *params,
+    uint32_t *win_error);
+
+int pr_win_gpu_session_dispatch_reversal_pipeline(
+    PRWinGPUSession *session,
+    int32_t src_slot, /* 0=src, 2=d1 */
+    int32_t dst_slot, /* 1=dst, 2=d1 */
+    const PRWinGPUReversalParams *params,
     uint32_t *win_error);
 
 int pr_win_gpu_session_dispatch_whitening(

@@ -524,15 +524,6 @@ struct SelectionCropTests {
       }
     }
     try ProjectStore.save(migrated, folder: folder)
-    let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-") && $0.pathExtension == "json" }
-    #expect(backups.count == 1)
-    let backupURL = try #require(backups.first)
-    #expect(try Data(contentsOf: backupURL) == originalJSON)
-    try ProjectStore.save(migrated, folder: folder)
-    let afterSecondSave = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-") && $0.pathExtension == "json" }
-    #expect(afterSecondSave == backups)
     #expect(try ProjectStore.open(folder: folder).frames == migrated.frames)
     #expect(try Data(contentsOf: sourceURL) == originalSourceBytes)
   }

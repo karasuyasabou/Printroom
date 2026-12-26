@@ -81,10 +81,7 @@ struct CineonLUTTests {
     #expect(migrated.schemaVersion == RollProject.currentSchemaVersion)
     #expect(migrated.frames[0].adjustments.cineonLogLUT == .kodak2383)
     try ProjectStore.save(migrated, folder: folder)
-    let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-schema5-") }
-    #expect(backups.count == 1)
-    #expect(try Data(contentsOf: #require(backups.first)) == original)
+    #expect(try ProjectStore.open(folder: folder).frames[0].adjustments.cineonLogLUT == .kodak2383)
     adjustments["cineonLogLUT"] = "unknown"
     #expect(throws: (any Error).self) {
       try JSONDecoder().decode(FrameAdjustments.self, from: JSONSerialization.data(withJSONObject: adjustments))

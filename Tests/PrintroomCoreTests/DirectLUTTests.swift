@@ -50,14 +50,9 @@ final class DirectLUTTests: XCTestCase {
     XCTAssertEqual(loaded.frames[0].adjustments.cineonLogLUT, .kodak2383)
     XCTAssertEqual(loaded.frames[0].adjustments.timing.red, 27)
     try ProjectStore.save(loaded, folder: folder)
-    try ProjectStore.save(loaded, folder: folder)
-    let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-neutral-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
   }
 
-  func testV5MigrationPreservesControlsAndBacksUpExactOriginal() throws {
+  func testV5MigrationPreservesControls() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -72,10 +67,5 @@ final class DirectLUTTests: XCTestCase {
     XCTAssertEqual(migrated.frames, project.frames) // No automatic compensation of other rolls.
     XCTAssertEqual(migrated.calibration, project.calibration)
     try ProjectStore.save(migrated, folder: folder)
-    try ProjectStore.save(migrated, folder: folder)
-    let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-      .filter { $0.lastPathComponent.hasPrefix(".printroom-density-v5-") }
-    XCTAssertEqual(backups.count, 1)
-    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
   }
 }

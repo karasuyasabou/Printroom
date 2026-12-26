@@ -67,10 +67,16 @@ import PrintroomCore
           let sourceURL = folder.appendingPathComponent(frame.filename)
           let stamp = try SourceStamp(url: sourceURL)
           let presentationKey = PreviewPresentationKey(source: stamp, frameID: frame.id,
-            calibration: project.calibration, adjustments: frame.adjustments,
+            filmType: project.filmType,
+            calibration: project.calibration,
+            reversalCalibration: project.reversalCalibration,
+            adjustments: frame.adjustments,
+            reversalAdjustments: frame.reversalAdjustments,
             orientation: frame.orientation, crop: frame.crop, stage: .final,
             sprocketWhitening: project.sprocketWhitening,
             protectedCrop: frame.crop)
+          let isCalibrated = project.filmType == .reversal
+            ? project.reversalCalibration.isCalibrated : project.calibration.isCalibrated
           let encoder = JSONEncoder()
           encoder.outputFormatting = .sortedKeys
           let keyData = try encoder.encode(
@@ -79,12 +85,16 @@ import PrintroomCore
               modified: stamp.modified?.timeIntervalSince1970 ?? 0,
               size: stamp.size,
               inode: stamp.inode,
-              calibration: project.calibration, adjustments: frame.adjustments,
+              filmType: project.filmType,
+              calibration: project.calibration,
+              reversalCalibration: project.filmType == .reversal ? project.reversalCalibration : nil,
+              adjustments: frame.adjustments,
+              reversalAdjustments: project.filmType == .reversal ? frame.reversalAdjustments : nil,
               orientation: frame.orientation,
               crop: frame.crop,
               sprocketWhitening: project.sprocketWhitening,
-              algorithm: algorithmVersion, icc: ProjectAssetIdentity.expectedICCSHA256,
-              lut: frame.adjustments.cineonLogLUT.sha256, dimension: 240,
+              algorithm: project.algorithmVersion, icc: ProjectAssetIdentity.expectedICCSHA256,
+              lut: project.filmType == .reversal ? "reversal-hl-rolloff-v1" : frame.adjustments.cineonLogLUT.sha256, dimension: 240,
               presentationVersion: DisplayImage.presentationVersion,
               rawProcessing: stamp.rawProcessing))
           let key = SHA256.hash(data: keyData).map { String(format: "%02x", $0) }.joined()
@@ -105,11 +115,14 @@ import PrintroomCore
           let renderTrace = PerformanceTrace.begin()
           let output = try await thumbnailRenderer.render(source.0,
             calibration: project.calibration, adjustments: frame.adjustments,
-            assets: assets, original: !project.calibration.isCalibrated,
+            assets: assets, original: !isCalibrated,
             orientation: frame.orientation, crop: frame.crop,
             sourceWidth: source.1, sourceHeight: source.2,
             sprocketWhitening: project.sprocketWhitening,
-            protectedCrop: frame.crop)
+            protectedCrop: frame.crop,
+            filmType: project.filmType,
+            reversalCalibration: project.reversalCalibration,
+            reversalAdjustments: frame.reversalAdjustments)
           guard !Task.isCancelled, generation == thumbnailGeneration else { return }
           PerformanceTrace.end("thumbnail.render_display_inclusive", renderTrace)
           let accepted = sourceIsCurrent(stamp) && publish(output.image, presentationKey)
@@ -129,8 +142,11 @@ import PrintroomCore
     let modified: Double
     let size: Int64
     let inode: UInt64
+    let filmType: FilmType
     let calibration: FilmCalibration
+    let reversalCalibration: ReversalCalibration?
     let adjustments: FrameAdjustments
+    let reversalAdjustments: ReversalFrameAdjustments?
     let orientation: FrameOrientation
     let crop: FrameCrop?
     let sprocketWhitening: SprocketWhiteningSettings

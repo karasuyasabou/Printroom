@@ -35,16 +35,38 @@ public enum RollTiming {
       .pixels.map { SIMD3($0.x, $0.y, $0.z) * 1024 }
   }
 
-  /// Optional second pass, after the shared RGB solution. Never subtract exposure.
+  /// Optional second pass, after the shared RGB solution.
+  /// P98 highlight-and-peak anchor matching reversal film (660 CV -> Final ≈ 0.815,
+  /// peak ceiling 695 CV). Allows negative Master values to pull back overexposure.
   public static func automaticMaster(densityCV: [SIMD3<Float>], timing: TimingParameters) throws -> Int {
     try Task.checkCancellation()
     guard !densityCV.isEmpty, densityCV.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else {
       throw PrintroomError.invalid("自动曝光样本无效。")
     }
-    let shift = (Double(timing.red) + Double(timing.green) + Double(timing.blue)) / 3
-    let values = densityCV.map { (Double($0.x) + Double($0.y) + Double($0.z)) / 3 + shift }.sorted()
-    let p95 = values[Int(ceil(Double(values.count) * 0.95)) - 1]
-    return Int(min(512, max(0, (685 - p95).rounded())))
+    let tr = Double(timing.red)
+    let tg = Double(timing.green)
+    let tb = Double(timing.blue)
+    let shift = (tr + tg + tb) / 3.0
+    var meanValues: [Double] = []
+    var peakValues: [Double] = []
+    meanValues.reserveCapacity(densityCV.count)
+    peakValues.reserveCapacity(densityCV.count)
+    for p in densityCV {
+      let rx = Double(p.x) + tr
+      let gx = Double(p.y) + tg
+      let bx = Double(p.z) + tb
+      meanValues.append((Double(p.x) + Double(p.y) + Double(p.z)) / 3.0 + shift)
+      peakValues.append(max(rx, max(gx, bx)))
+    }
+    meanValues.sort()
+    peakValues.sort()
+    let last = meanValues.count - 1
+    let p98 = meanValues[Int(floor(Double(last) * 0.98))]
+    let p98Peak = peakValues[Int(floor(Double(last) * 0.98))]
+    let raw = min(660.0 - p98, 695.0 - p98Peak)
+    let lo = Double(TimingParameters.range.lowerBound)
+    let hi = Double(TimingParameters.range.upperBound)
+    return Int(min(hi, max(lo, raw.rounded())))
   }
 
   public static func solve(_ frames: [Frame], profile: Data) throws -> TimingParameters {

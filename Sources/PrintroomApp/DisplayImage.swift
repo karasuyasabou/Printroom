@@ -6,7 +6,8 @@ struct DisplayImage {
   // Independent of the image algorithm: old thumbnail representations must not be reused.
   static let presentationVersion = "sdr-uint16-v2-original-linear-p3"
 
-  static func make(_ buffer: PixelBuffer, profile: Data?, diagnostic: Bool = false, original: Bool = false) throws
+  static func make(_ buffer: PixelBuffer, profile: Data?, diagnostic: Bool = false, original: Bool = false,
+                   diagnosticScale: Float = 1.0) throws
     -> CGImage
   {
     let (count, countOverflow) = buffer.width.multipliedReportingOverflow(by: buffer.height)
@@ -23,6 +24,8 @@ struct DisplayImage {
     } else {
       space = CGColorSpace(name: CGColorSpace.sRGB)!
     }
+    let scale: Float = (diagnostic && diagnosticScale != 1 && diagnosticScale.isFinite && diagnosticScale > 0)
+      ? 1.0 / diagnosticScale : 1.0
     // Float32 CGImages darken the actual photo in the current window rendering path.
     // Quantize only the SDR presentation copy; LUT output is already gamma encoded.
     // Pipeline buffers, original-pixel readouts, and export never consume this copy.
@@ -31,7 +34,7 @@ struct DisplayImage {
         throw PrintroomError.invalid("预览包含非有限 RGB 数值")
       }
       func quantize(_ value: Float) -> UInt16 {
-        UInt16(floor(Double(min(1, max(0, value))) * 65535 + 0.5)).littleEndian
+        UInt16(floor(Double(min(1, max(0, value * scale))) * 65535 + 0.5)).littleEndian
       }
       return SIMD4(quantize(pixel.x), quantize(pixel.y), quantize(pixel.z), UInt16.max)
     }

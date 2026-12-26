@@ -10,6 +10,9 @@ struct HistogramView: View {
   private var usesDensityUnits: Bool {
     model.histogramStage == .d3
   }
+  private var isReversalDensity: Bool {
+    model.isReversal && usesDensityUnits
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
@@ -37,7 +40,13 @@ struct HistogramView: View {
       }
       if isExpanded {
         Canvas { context, size in
-          if usesDensityUnits {
+          if isReversalDensity {
+            let x = CGFloat(reversalMidGrayDensity / reversalHistogramMaxDensity) * size.width
+            var reference = Path()
+            reference.move(to: CGPoint(x: x, y: 0))
+            reference.addLine(to: CGPoint(x: x, y: size.height))
+            context.stroke(reference, with: .color(InterfaceColors.primaryText.opacity(0.22)), lineWidth: 0.7)
+          } else if usesDensityUnits {
             for cv in densityReferences {
               let x = CGFloat(cv) / 1024 * size.width
               var reference = Path()
@@ -66,8 +75,9 @@ struct HistogramView: View {
             context.stroke(path, with: .color(colors[channel].opacity(0.85)), lineWidth: 0.7)
           }
           if let probe = model.histogramProbe {
+            let domain = max(Float(1e-6), stats.domainMax)
             for channel in indices {
-              let position = CGFloat(min(1, max(0, probe[channel])))
+              let position = CGFloat(min(1, max(0, probe[channel] / domain)))
               let bins = stats.channels[channel].bins
               let binPosition = position * CGFloat(bins.count - 1)
               let left = Int(binPosition)
@@ -101,15 +111,24 @@ struct HistogramView: View {
               .foregroundStyle(InterfaceColors.primaryText.opacity(opacity)),
               at: CGPoint(x: x, y: size.height / 2), anchor: anchor)
           }
-          label("0", x: 0, anchor: .leading)
-          label(usesDensityUnits ? "1024 CV" : "1", x: size.width, anchor: .trailing)
-          if usesDensityUnits {
-            for cv in densityReferences {
-              label("\(cv)", x: CGFloat(cv) / 1024 * size.width, anchor: .center, opacity: 0.35)
+          if isReversalDensity {
+            label("0.0 D", x: 0, anchor: .leading)
+            label("4.0 D", x: size.width, anchor: .trailing)
+            let midX = CGFloat(reversalMidGrayDensity / reversalHistogramMaxDensity) * size.width
+            label("1.05", x: midX, anchor: .center, opacity: 0.45)
+          } else {
+            label("0", x: 0, anchor: .leading)
+            label(usesDensityUnits ? "1024 CV" : "1", x: size.width, anchor: .trailing)
+            if usesDensityUnits {
+              for cv in densityReferences {
+                label("\(cv)", x: CGFloat(cv) / 1024 * size.width, anchor: .center, opacity: 0.35)
+              }
             }
           }
         }.frame(height: 12).allowsHitTesting(false)
-          .accessibilityLabel(usesDensityUnits ? "密度 0 至 1024 CV，参考刻度 95、470、685" : "数值 0 至 1")
+          .accessibilityLabel(isReversalDensity
+            ? "物理光密度 0.0 至 4.0 D，中灰参考 1.05 D"
+            : (usesDensityUnits ? "密度 0 至 1024 CV，参考刻度 95、470、685" : "数值 0 至 1"))
       }
     }
     .padding(10)

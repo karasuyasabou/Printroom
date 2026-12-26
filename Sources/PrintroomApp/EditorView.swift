@@ -11,6 +11,7 @@ struct EditorView: View {
   @State private var showSprocketWhitening = false
   @State private var autoExposure = true
   @State private var preserveRollTimingEdits = false
+  @State private var preserveReversalExposureEdits = false
   private let accent = InterfaceColors.accent
   var body: some View {
     Group {
@@ -64,11 +65,15 @@ struct EditorView: View {
               PreviewCanvas(model: model)
                 .frame(width: viewport.size.width, height: viewport.size.height)
               if model.project == nil { emptyState }
-              if model.sampling {
+              if model.sampling || model.whitePointSampling {
                 VStack {
                   Spacer()
-                  Label("拖动框选未曝光片基", systemImage: "viewfinder").padding(10).background(
-                    .regularMaterial, in: Capsule())
+                  Label(
+                    model.whitePointSampling
+                      ? "拖动框选白色区域"
+                      : "拖动框选未曝光片基",
+                    systemImage: "viewfinder"
+                  ).padding(10).background(.regularMaterial, in: Capsule())
                 }.padding().allowsHitTesting(false)
               }
             }
@@ -151,6 +156,72 @@ struct EditorView: View {
         preserveRollTimingEdits = false
       }
     }
+    .nativeDialog(isPresented: model.showMissingReversalCropDialog,
+      title: "请先完成裁剪",
+      message: "整卷还有 \(model.uncroppedReversalFrameCount) 张未裁剪照片，边缘杂光会干扰分析。",
+      primaryTitle: "自动裁剪",
+      primaryEnabled: model.canStartAutoCrop,
+      primary: {
+        model.showMissingReversalCropDialog = false
+        showAutoCropDialog = true
+      },
+      cancel: { model.showMissingReversalCropDialog = false }) { EmptyView() }
+    .nativeDialog(isPresented: model.showMissingReversalCalibrationDialog,
+      title: "请先完成校准",
+      message: "自动曝光需要先完成片基与白色校准。",
+      primaryTitle: model.hasReversalBorder ? "白色对齐" : "框选片基",
+      primaryEnabled: model.hasReversalBorder ? model.canOpenReversalAutoWhite : model.hasImage,
+      primary: {
+        model.showMissingReversalCalibrationDialog = false
+        if model.hasReversalBorder { model.requestReversalAutoWhite() }
+        else { model.beginFilmBaseSelection(continueToRollTiming: false) }
+      },
+      cancel: { model.showMissingReversalCalibrationDialog = false }) { EmptyView() }
+    .nativeDialog(isPresented: model.showReversalAutoWhiteConfirmation || model.showReversalAutoWhiteDialog,
+      title: model.showReversalAutoWhiteConfirmation ? "白色对齐" : (model.isAnalyzingReversalAutoWhite ? "白色对齐" : (model.reversalAutoWhiteError == nil ? "分析成功" : "分析未完成")),
+      message: model.showReversalAutoWhiteConfirmation ? "将分析整卷已裁剪画面并对齐白色校准。" : (model.reversalAutoWhiteError ?? ""),
+      primaryTitle: model.showReversalAutoWhiteConfirmation ? "开始分析" : (!model.isAnalyzingReversalAutoWhite && model.reversalAutoWhiteError == nil ? "应用到整卷" : nil),
+      cancelTitle: model.isAnalyzingReversalAutoWhite ? "取消分析" : "取消",
+      primary: {
+        if model.showReversalAutoWhiteConfirmation {
+          model.showReversalAutoWhiteConfirmation = false
+          model.startReversalAutoWhite()
+        } else {
+          model.applyReversalAutoWhite()
+        }
+      }, cancel: {
+        model.showReversalAutoWhiteConfirmation = false
+        model.cancelReversalAutoWhite()
+      }) {
+        if model.isAnalyzingReversalAutoWhite {
+          HStack { ProgressView().controlSize(.small); Text(model.reversalAutoWhiteProgress); Spacer() }
+        }
+      }
+    .nativeDialog(isPresented: model.showReversalAutoExposureConfirmation || model.showReversalAutoExposureDialog,
+      title: model.showReversalAutoExposureConfirmation ? "自动曝光" : (model.isAnalyzingReversalAutoExposure ? "自动曝光" : (model.reversalAutoExposureError == nil ? "分析成功" : "分析未完成")),
+      message: model.showReversalAutoExposureConfirmation ? "将逐帧分析已裁剪画面并独立调整整卷曝光。" : (model.reversalAutoExposureError ?? ""),
+      primaryTitle: model.showReversalAutoExposureConfirmation ? "开始分析" : (!model.isAnalyzingReversalAutoExposure && model.reversalAutoExposureError == nil ? "应用到整卷" : nil),
+      cancelTitle: model.isAnalyzingReversalAutoExposure ? "取消分析" : "取消",
+      primary: {
+        if model.showReversalAutoExposureConfirmation {
+          model.showReversalAutoExposureConfirmation = false
+          model.startReversalAutoExposure()
+        } else {
+          model.applyReversalAutoExposure(preserveEdited: preserveReversalExposureEdits)
+        }
+      }, cancel: {
+        model.showReversalAutoExposureConfirmation = false
+        model.cancelReversalAutoExposure()
+      }) {
+        if model.isAnalyzingReversalAutoExposure {
+          HStack { ProgressView().controlSize(.small); Text(model.reversalAutoExposureProgress); Spacer() }
+        } else if !model.showReversalAutoExposureConfirmation && model.reversalAutoExposureError == nil {
+          Toggle("保留已调色", isOn: $preserveReversalExposureEdits).toggleStyle(.checkbox)
+        }
+      }
+    .onChange(of: model.showReversalAutoExposureConfirmation) { _, presented in
+      if presented { preserveReversalExposureEdits = false }
+    }
     .background(AutoCropDialogView(model: model, isPresented: $showAutoCropDialog))
     .sheet(item: $model.matrixManager) { kind in MatrixManagerView(model: model, kind: kind) }
     .task(id: previewIsWaiting) {
@@ -213,9 +284,34 @@ struct EditorView: View {
           .foregroundStyle(InterfaceColors.primaryText)
           .lineLimit(1).truncationMode(.middle)
           .help(model.rollName)
+        Menu {
+          ForEach(FilmType.allCases, id: \.self) { type in
+            Toggle(type.label, isOn: Binding(
+              get: { model.filmType == type },
+              set: { selected in if selected { model.requestSwitchFilmType(to: type) } }
+            ))
+          }
+        } label: {
+          HStack(spacing: 3) {
+            Text(model.filmType.label)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+          }
+          .font(.system(size: 10, weight: .medium))
+          .foregroundStyle(InterfaceColors.secondaryText)
+          .padding(.horizontal, 6).padding(.vertical, 2)
+          .background(InterfaceColors.control, in: Capsule())
+          .overlay(Capsule().strokeBorder(InterfaceColors.subtleSeparator, lineWidth: 0.5))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.isExporting || model.isLoading || model.isCropping || model.isAutoCropping)
+        .help("切换胶片类型（负片 / 反转片）")
+        .accessibilityLabel("胶片类型")
+        .accessibilityValue(model.filmType.label)
         Button { model.renameRollPanel() } label: {
           Image(systemName: "pencil").font(.system(size: 12, weight: .medium))
-        }.buttonStyle(.plain).help("命名胶卷").accessibilityLabel("命名胶卷")
+        }.buttonStyle(.plain).help("胶卷设置").accessibilityLabel("胶卷设置")
         Button { model.openRollFolderInFinder() } label: {
           Image(systemName: "folder").font(.system(size: 12, weight: .medium))
         }.buttonStyle(.plain).help("在 Finder 中打开底片文件夹")
@@ -234,42 +330,69 @@ struct EditorView: View {
         Label("回到主页", systemImage: "house")
       }.disabled(model.project == nil || model.isExporting)
       Divider().frame(height: 20)
-      Button {
-        model.stopTimingKey()
-        model.endAdjustment()
-        showSprocketWhitening = true
-      } label: {
-        Label("齿孔置白", systemImage: "film")
-      }
-      .disabled(model.project == nil || model.isLoading || model.isExporting || model.isCropping || model.isAutoCropping)
-      .help("设置整卷齿孔置白")
-      .popover(isPresented: $showSprocketWhitening, arrowEdge: .bottom) {
-        SprocketWhiteningControlsView(model: model)
+      if !model.isReversal {
+        Button {
+          model.stopTimingKey()
+          model.endAdjustment()
+          showSprocketWhitening = true
+        } label: {
+          Label("齿孔置白", systemImage: "film")
+        }
+        .disabled(model.project == nil || model.isLoading || model.isExporting || model.isCropping || model.isAutoCropping)
+        .help("设置整卷齿孔置白")
+        .popover(isPresented: $showSprocketWhitening, arrowEdge: .bottom) {
+          SprocketWhiteningControlsView(model: model)
+        }
       }
       Button { showAutoCropDialog = true } label: {
         Label("自动裁剪", systemImage: "crop")
       }.disabled(!model.canStartAutoCrop)
         .help("设置并分析整卷自动裁剪")
-      Button {
-        model.stopTimingKey()
-        model.endAdjustment()
-        if !model.hasFilmBase {
-          model.showMissingFilmBaseDialog = true
-          return
+      if !model.isReversal {
+        Button {
+          model.stopTimingKey()
+          model.endAdjustment()
+          if !model.hasFilmBase {
+            model.showMissingFilmBaseDialog = true
+            return
+          }
+          model.requestRollTimingConfirmation()
+        } label: {
+          Label("色罩分析", systemImage: "wand.and.stars")
         }
-        model.requestRollTimingConfirmation()
-      } label: {
-        Label("色罩分析", systemImage: "wand.and.stars")
+          .disabled(model.hasFilmBase ? !model.canStartRollTiming : !model.canOpenRollTiming)
+          .help("色罩分析")
+          .accessibilityLabel("色罩分析")
+      } else {
+        Button {
+          model.stopTimingKey()
+          model.endAdjustment()
+          model.requestReversalAutoWhite()
+        } label: {
+          Label("白色对齐", systemImage: "wand.and.stars")
+        }
+          .disabled(!model.canOpenReversalAutoWhite)
+          .help("自动分析已裁剪画面并对齐整卷白色")
+          .accessibilityLabel("白色对齐")
+        Button {
+          model.stopTimingKey()
+          model.endAdjustment()
+          model.requestReversalAutoExposure()
+        } label: {
+          Label("自动曝光", systemImage: "sun.max")
+        }
+          .disabled(!model.canOpenReversalAutoExposure)
+          .help("逐帧分析已裁剪画面并自动调整整卷曝光")
+          .accessibilityLabel("自动曝光")
       }
-        .disabled(model.hasFilmBase ? !model.canStartRollTiming : !model.canOpenRollTiming)
-        .help("色罩分析")
-        .accessibilityLabel("色罩分析")
       Button {
         model.resetAdjustments()
       } label: {
         Label("重置调色", systemImage: "arrow.counterclockwise")
       }.disabled(!model.canAdjustColors)
-        .help("重置当前照片的 Timing、Contrast 与 Cineon Log LUT · 可撤销")
+        .help(model.isReversal
+          ? "重置当前照片的曝光、调色与反差 · 可撤销"
+          : "重置当前照片的 Timing、Contrast 与 Cineon Log LUT · 可撤销")
       Menu {
         Button("导出选中 \(model.selection.selectedFrameIDs.count) 张…") { model.batchExportPanel(allFrames: false) }
           .disabled(model.selection.selectedFrameIDs.isEmpty)
@@ -397,6 +520,131 @@ struct EditorView: View {
   private var inspector: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
+        if model.isReversal {
+          reversalInspectorSections
+        } else {
+          negativeInspectorSections
+        }
+      }.padding(16).background(OverlayScrollbars())
+    }.background(InterfaceColors.panel)
+  }
+  @ViewBuilder private var reversalInspectorSections: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack {
+        heading("01", "矩阵矫正 · 整卷", bottomPadding: 0)
+        Button("管理…") {
+          model.stopTimingKey()
+          model.reloadMatrixLibrary()
+          model.matrixManager = .cmos
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small).font(.system(size: 11))
+      }
+      matrixPicker(.cmos)
+    }
+    Divider().overlay(InterfaceColors.subtleSeparator).opacity(0.45)
+    VStack(alignment: .leading, spacing: 10) {
+      heading("02", "衰减校准 · 整卷", bottomPadding: 0)
+      HStack(spacing: 6) {
+        Button {
+          model.sampling.toggle()
+        } label: {
+          Label(
+            model.sampling ? "取消框选" : "框选片基",
+            systemImage: model.hasReversalBorder && !model.sampling ? "checkmark.circle.fill" : "viewfinder"
+          )
+          .frame(maxWidth: .infinity)
+        }
+        .controlSize(.small)
+        .font(.system(size: 11))
+        .disabled(!model.hasImage || model.isCropping || model.isAutoWhitePointRunning)
+        Button {
+          model.whitePointSampling.toggle()
+        } label: {
+          Label(
+            model.whitePointSampling ? "取消框选" : "框选白色",
+            systemImage: model.hasReversalRollNeutral && !model.whitePointSampling ? "checkmark.circle.fill" : "viewfinder"
+          )
+          .frame(maxWidth: .infinity)
+        }
+        .controlSize(.small)
+        .font(.system(size: 11))
+        .disabled(!model.canSampleWhitePoint)
+        .help(model.whitePointSampling ? "拖动框选白色区域 · Esc 取消" : "拖动框选白色区域，定义整卷 Dmin")
+        .accessibilityLabel("框选白色")
+      }
+    }.padding(.vertical, 6)
+    Divider().overlay(InterfaceColors.subtleSeparator).opacity(0.45)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Text("03").font(.system(size: 10, design: .monospaced)).foregroundStyle(InterfaceColors.secondaryText)
+        Text("曝光与调色").font(.system(size: 11, weight: .medium))
+        Spacer(minLength: 0)
+        Picker("Timing 模式", selection: $model.timingMode) {
+          Text("简易").tag(TimingMode.simple)
+          Text("RGB").tag(TimingMode.rgb)
+        }.pickerStyle(.segmented).labelsHidden()
+          .controlSize(.small).font(.system(size: 11)).frame(width: 100)
+          .help("切换曝光与调色控件，保持照片参数")
+        Button {
+          model.toggleNeutralPicker()
+        } label: {
+          Image(systemName: "eyedropper")
+            .foregroundStyle(model.neutralPicking ? accent : InterfaceColors.secondaryText)
+            .opacity(model.isNeutralSampling ? 0.4 : 1)
+            .frame(width: 24, height: 20)
+        }.buttonStyle(.plain)
+          .disabled(!model.canPickNeutral || model.isNeutralSampling)
+          .help(model.neutralPicking ? "点击照片，使 Final 取样位置中性并保持亮度 · I / Esc 取消" : "逐帧中性点吸管 (I) · 保持亮度")
+          .accessibilityLabel(model.neutralPicking ? "取消中性点吸管" : "逐帧中性点吸管")
+      }
+      VStack(spacing: 9) {
+        if model.timingMode == .simple {
+          reversalSimpleRow(.exposure, color: InterfaceColors.primaryText)
+          reversalSimpleRow(.temperature, color: InterfaceColors.temperature)
+          reversalSimpleRow(.tint, color: InterfaceColors.tint)
+        } else {
+          reversalTimingRow("曝光", \.exposure, range: -2.0...2.0, color: InterfaceColors.primaryText)
+          reversalTimingRow("Red", \.red, range: -1.0...1.0, color: ChannelColors.red)
+          reversalTimingRow("Green", \.green, range: -1.0...1.0, color: ChannelColors.green)
+          reversalTimingRow("Blue", \.blue, range: -1.0...1.0, color: ChannelColors.blue)
+        }
+        Divider().overlay(InterfaceColors.subtleSeparator).opacity(0.35).padding(.vertical, 2)
+        AdjustmentRow(
+          title: "反差（围绕 D_mid = 1.05）",
+          value: Binding(
+            get: { Double(model.reversalAdjustments.contrast) },
+            set: { v in model.editReversal { $0.contrast = Float(v) } }),
+          range: 0.25...2.0, step: 0.01, fractionDigits: 2, color: InterfaceColors.primaryText,
+          onEditingChanged: { if $0 { model.beginAdjustment() } else { model.endAdjustment() } },
+          resetValue: 1, label: "反差")
+      }
+    }.disabled(!model.canAdjustColors)
+  }
+  private func reversalSimpleRow(_ axis: ReversalSimpleAxis, color: Color) -> some View {
+    AdjustmentRow(
+      title: axis.help,
+      value: Binding(
+        get: { axis.value(in: model.reversalAdjustments) },
+        set: { model.setReversalSimpleTiming(axis, value: $0) }),
+      range: axis.range, step: 0.01, fractionDigits: 2, color: color,
+      onEditingChanged: { if $0 { model.beginAdjustment() } else { model.endAdjustment() } },
+      resetValue: 0, quantizesValue: false, label: axis.title)
+  }
+  private func reversalTimingRow(
+    _ label: String, _ path: WritableKeyPath<ReversalFrameAdjustments, Float>,
+    range: ClosedRange<Double>, color: Color
+  ) -> some View {
+    AdjustmentRow(
+      title: "曝光与调色 \(label) (D)",
+      value: Binding(
+        get: { Double(model.reversalAdjustments[keyPath: path]) },
+        set: { v in model.editReversal { $0[keyPath: path] = Float(v) } }),
+      range: range, step: 0.01, fractionDigits: 2, color: color,
+      onEditingChanged: { if $0 { model.beginAdjustment() } else { model.endAdjustment() } },
+      resetValue: 0, label: label)
+  }
+  @ViewBuilder private var negativeInspectorSections: some View {
         VStack(alignment: .leading, spacing: 16) {
           HStack {
             heading("01", "矩阵矫正 · 整卷", bottomPadding: 0)
@@ -493,8 +741,6 @@ struct EditorView: View {
               ForEach(CineonLogLUT.allCases, id: \.self) { lut in Text(lut.label).tag(lut) }
             }.labelsHidden().controlSize(.small).font(.system(size: 11))
         }.disabled(!model.canAdjustColors)
-      }.padding(16).background(OverlayScrollbars())
-    }.background(InterfaceColors.panel)
   }
   private func simpleTimingRow(_ axis: SimpleTimingAxis, color: Color) -> some View {
     AdjustmentRow(title: axis.help,
@@ -548,9 +794,11 @@ struct EditorView: View {
               Text("同步").font(.headline)
               Text("来源：\(model.activeFrame?.filename ?? "")").lineLimit(2)
               Divider()
-              Toggle("Color Timing", isOn: $model.syncTiming).disabled(!model.hasFilmBase)
-              Toggle("RGB Contrast", isOn: $model.syncContrast).disabled(!model.hasFilmBase)
-              Toggle("Cineon Log LUT", isOn: $model.syncLUT).disabled(!model.hasFilmBase)
+              Toggle(model.isReversal ? "曝光与调色" : "Color Timing", isOn: $model.syncTiming).disabled(!model.hasFilmBase)
+              Toggle(model.isReversal ? "反差" : "RGB Contrast", isOn: $model.syncContrast).disabled(!model.hasFilmBase)
+              if !model.isReversal {
+                Toggle("Cineon Log LUT", isOn: $model.syncLUT).disabled(!model.hasFilmBase)
+              }
               Toggle("裁剪", isOn: $model.syncCrop)
               HStack {
                 Button("取消") { model.showSync = false }.keyboardShortcut(.cancelAction)

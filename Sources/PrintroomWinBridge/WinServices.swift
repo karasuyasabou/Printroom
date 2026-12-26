@@ -108,9 +108,9 @@ public enum BatchEditTransaction {
     }
     var next = project
     if options.timing || options.contrast || options.lut {
-      next = try ParameterSnapshot(frame: source).applying(
+      next = try ParameterSnapshot(frame: source, filmType: project.filmType).applying(
         to: project, targets: targets,
-        timing: options.timing, contrast: options.contrast, lut: options.lut)
+        timing: options.timing, contrast: options.contrast, lut: project.filmType == .negative && options.lut)
     }
     for index in next.frames.indices where targets.contains(next.frames[index].id) {
       let url = folder.appendingPathComponent(next.frames[index].filename)
@@ -527,6 +527,7 @@ public enum WinAutoCropService {
     inputs: [AutoCropInput],
     targets: Set<UUID>,
     aspectRatio: Double,
+    filmType: FilmType = .negative,
     analysisCacheByteLimit: Int = 128 * 1024 * 1024,
     progress: @escaping @Sendable (String) async -> Void
   ) async throws -> [AutoCropOutput] {
@@ -543,7 +544,7 @@ public enum WinAutoCropService {
         let image = try SourceImageIO.readPreview(url: input.url, maxDimension: 1600)
         let metadata = try SourceImageIO.metadata(url: input.url)
         let analysis = try AutoCropAnalyzer.prepare(
-          image, sourceWidth: metadata.width, sourceHeight: metadata.height)
+          image, sourceWidth: metadata.width, sourceHeight: metadata.height, filmType: filmType)
         let bytes = analysis.width * analysis.height * MemoryLayout<Float>.stride
         if targets.contains(input.id), bytes <= analysisBudget - analysisBytes {
           analyses[index] = analysis
@@ -570,7 +571,7 @@ public enum WinAutoCropService {
         } else {
           let image = try SourceImageIO.readPreview(url: input.url, maxDimension: 1600)
           analysis = try AutoCropAnalyzer.prepare(
-            image, seed: seeds[index], sourceWidth: metadata.width, sourceHeight: metadata.height)
+            image, seed: seeds[index], sourceWidth: metadata.width, sourceHeight: metadata.height, filmType: filmType)
         }
         let fit = try AutoCropAnalyzer.fit(
           analysis, template: template,

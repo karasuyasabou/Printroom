@@ -15,6 +15,7 @@ enum AutoCropService {
   /// Retain target density maps up to 128 MiB, releasing each after fitting.
   /// Long rolls fall back to seed-only reanalysis; RAW uses preview proxies only.
   static func run(inputs: [AutoCropInput], targets: Set<UUID>, aspectRatio: Double,
+                  filmType: FilmType = .negative,
                   analysisCacheByteLimit: Int = 128 * 1024 * 1024,
                   progress: @escaping @Sendable (String) async -> Void) async throws -> [AutoCropOutput] {
     let worker = Task.detached(priority: .userInitiated) {
@@ -32,7 +33,7 @@ enum AutoCropService {
         }
         let metadata = try SourceImageIO.metadata(url: input.url)
         let analysis = try AutoCropAnalyzer.prepare(image,
-          sourceWidth: metadata.width, sourceHeight: metadata.height)
+          sourceWidth: metadata.width, sourceHeight: metadata.height, filmType: filmType)
         let bytes = analysis.width * analysis.height * MemoryLayout<Float>.stride
         if targets.contains(input.id), bytes <= analysisBudget - analysisBytes {
           analyses[index] = analysis
@@ -62,7 +63,7 @@ enum AutoCropService {
               try SourceImageIO.readPreview(url: input.url, maxDimension: 1600)
             }
             return try AutoCropAnalyzer.prepare(image, seed: seeds[index],
-              sourceWidth: metadata.width, sourceHeight: metadata.height)
+              sourceWidth: metadata.width, sourceHeight: metadata.height, filmType: filmType)
           }
         }
         let fit = try AutoCropAnalyzer.fit(analysis, template: template,

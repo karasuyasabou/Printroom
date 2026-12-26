@@ -24,8 +24,8 @@ enum BatchEditTransaction {
     }
     var next = project
     if options.timing || options.contrast || options.lut {
-      next = try ParameterSnapshot(frame: source).applying(to: project, targets: targets,
-        timing: options.timing, contrast: options.contrast, lut: options.lut)
+      next = try ParameterSnapshot(frame: source, filmType: project.filmType).applying(to: project, targets: targets,
+        timing: options.timing, contrast: options.contrast, lut: project.filmType == .negative && options.lut)
     }
     for index in next.frames.indices where targets.contains(next.frames[index].id) {
       let url = folder.appendingPathComponent(next.frames[index].filename)

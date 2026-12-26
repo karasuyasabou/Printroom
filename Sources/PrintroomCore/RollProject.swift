@@ -4,9 +4,6 @@ import CWinPlatform
 import Foundation
 
 private let projectAlgorithmVersion = algorithmVersion
-private let legacyAlgorithmVersion = "printroom-density-v1"
-private let migratingSchemaOne = CodingUserInfoKey(rawValue: "printroom.migratingSchemaOne")!
-private let migratingLegacyCrop = CodingUserInfoKey(rawValue: "printroom.migratingLegacyCrop")!
 
 public enum CropOrigin: String, Codable, Sendable { case automatic, manual }
 
@@ -14,6 +11,11 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
   public var id: UUID
   public var filename: String
   public var adjustments: FrameAdjustments
+  private var storedReversalAdjustments: ReversalFrameAdjustments?
+  public var reversalAdjustments: ReversalFrameAdjustments {
+    get { storedReversalAdjustments ?? .init() }
+    set { storedReversalAdjustments = newValue == .init() ? nil : newValue }
+  }
   /// User edit applied after TIFF orientation normalization; independent of Timing/Contrast.
   public var orientation: FrameOrientation
   /// nil retains the original full-frame image and exact original sampling path.
@@ -33,11 +35,13 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     isMissing: Bool = false, sourceSize: Int64 = 0, sourceModified: Double = 0,
     orientation: FrameOrientation = .identity, crop: FrameCrop? = nil,
     rawProcessing: RAWProcessingIdentity? = nil,
-    cropOrigin: CropOrigin? = nil, cropNeedsReview: Bool = false, isExcluded: Bool = false
+    cropOrigin: CropOrigin? = nil, cropNeedsReview: Bool = false, isExcluded: Bool = false,
+    reversalAdjustments: ReversalFrameAdjustments = .init()
   ) {
     self.id = id
     self.filename = filename
     self.adjustments = adjustments
+    self.storedReversalAdjustments = reversalAdjustments == .init() ? nil : reversalAdjustments
     self.orientation = orientation
     self.crop = crop
     self.cropOrigin = cropOrigin
@@ -60,6 +64,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id, filename, adjustments, orientation, crop, cropOrigin, cropNeedsReview, isExcluded, isMissing, sourceSize, sourceModified, rawProcessing
+    case storedReversalAdjustments = "reversalAdjustments"
   }
 
   public init(from decoder: Decoder) throws {
@@ -67,6 +72,7 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     id = try values.decode(UUID.self, forKey: .id)
     filename = try values.decode(String.self, forKey: .filename)
     adjustments = try values.decode(FrameAdjustments.self, forKey: .adjustments)
+    storedReversalAdjustments = try values.decodeIfPresent(ReversalFrameAdjustments.self, forKey: .storedReversalAdjustments)
     isExcluded = try values.decodeIfPresent(Bool.self, forKey: .isExcluded) ?? false
     isMissing = try values.decode(Bool.self, forKey: .isMissing)
     sourceSize = try values.decode(Int64.self, forKey: .sourceSize)
@@ -74,29 +80,9 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     cropOrigin = try values.decodeIfPresent(CropOrigin.self, forKey: .cropOrigin)
     cropNeedsReview = try values.decodeIfPresent(Bool.self, forKey: .cropNeedsReview) ?? false
     rawProcessing = try values.decodeIfPresent(RAWProcessingIdentity.self, forKey: .rawProcessing)
-    if decoder.userInfo[migratingSchemaOne] as? Bool == true {
-      // Schema 1 never had a user transform. Reject a conflicting extension rather than
-      // accidentally applying it twice or silently changing the old default image.
-      if values.contains(.orientation) {
-        throw ProjectStoreError.invalidProject("schema 1 含有未定义的方向设置")
-      }
-      orientation = .identity
-    } else {
-      orientation = try values.decode(FrameOrientation.self, forKey: .orientation)
-    }
-    if decoder.userInfo[migratingLegacyCrop] as? Bool == true {
-      guard !values.contains(.crop) else {
-        throw ProjectStoreError.invalidProject("旧 schema 含有未定义的裁剪设置")
-      }
-      crop = nil
-    } else {
-      // A missing required key is damaged schema 3; explicit null means full image.
-      guard values.contains(.crop) else {
-        throw ProjectStoreError.invalidProject("schema 3 缺少裁剪设置")
-      }
-      crop = try values.decodeIfPresent(FrameCrop.self, forKey: .crop)
-      try crop?.validate()
-    }
+    orientation = try values.decodeIfPresent(FrameOrientation.self, forKey: .orientation) ?? .identity
+    crop = try values.decodeIfPresent(FrameCrop.self, forKey: .crop)
+    try crop?.validate()
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -104,6 +90,9 @@ public struct FrameRecord: Identifiable, Codable, Equatable, Sendable {
     try values.encode(id, forKey: .id)
     try values.encode(filename, forKey: .filename)
     try values.encode(adjustments, forKey: .adjustments)
+    if let storedReversalAdjustments, storedReversalAdjustments != .init() {
+      try values.encode(storedReversalAdjustments, forKey: .storedReversalAdjustments)
+    }
     try values.encode(orientation, forKey: .orientation)
     try values.encode(crop, forKey: .crop)
     try values.encodeIfPresent(cropOrigin, forKey: .cropOrigin)
@@ -177,24 +166,15 @@ public struct ProjectExportSettings: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let storedProfile: OutputColorProfile?
-    if decoder.userInfo[migratingSchemaOne] as? Bool == true {
-      guard !values.contains(.profile), !values.contains(.compression) else {
-        throw ProjectStoreError.invalidProject("schema 1 含有未定义的输出设置")
-      }
-      storedProfile = nil
-      compression = .none
-    } else {
-      let rawProfile = try values.decode(String.self, forKey: .profile)
-      storedProfile = OutputColorProfile(rawValue: rawProfile)
-      compression = try values.decode(TIFFCompression.self, forKey: .compression)
-    }
+    let rawProfile = try values.decodeIfPresent(String.self, forKey: .profile)
+    let storedProfile = rawProfile.flatMap(OutputColorProfile.init(rawValue:))
     profile = storedProfile ?? .displayP3
-    let storedHash = try values.decode(String.self, forKey: .profileSHA256)
-    profileSHA256 = storedProfile == nil ? profile.profileSHA256 : storedHash
-    bitsPerSample = try values.decode(Int.self, forKey: .bitsPerSample)
-    embedsICC = try values.decode(Bool.self, forKey: .embedsICC)
-    dithering = try values.decode(Bool.self, forKey: .dithering)
+    compression = try values.decodeIfPresent(TIFFCompression.self, forKey: .compression) ?? .none
+    let storedHash = try values.decodeIfPresent(String.self, forKey: .profileSHA256)
+    profileSHA256 = storedProfile == nil ? profile.profileSHA256 : (storedHash ?? profile.profileSHA256)
+    bitsPerSample = try values.decodeIfPresent(Int.self, forKey: .bitsPerSample) ?? 16
+    embedsICC = try values.decodeIfPresent(Bool.self, forKey: .embedsICC) ?? true
+    dithering = try values.decodeIfPresent(Bool.self, forKey: .dithering) ?? false
     applyCrop = try values.decodeIfPresent(Bool.self, forKey: .applyCrop) ?? true
     overwriteExisting = try values.decodeIfPresent(Bool.self, forKey: .overwriteExisting) ?? false
     destinationPath = try values.decodeIfPresent(String.self, forKey: .destinationPath)
@@ -207,6 +187,14 @@ public struct RollProject: Codable, Sendable {
 
   public var schemaVersion = currentSchemaVersion
   public var algorithmVersion = projectAlgorithmVersion
+  private var storedFilmType: FilmType?
+  public var filmType: FilmType {
+    get { storedFilmType ?? .negative }
+    set {
+      storedFilmType = newValue
+      algorithmVersion = newValue.algorithmVersion
+    }
+  }
   public var id = UUID()
   public var name: String?
   public var createdAt = Date()
@@ -220,6 +208,11 @@ public struct RollProject: Codable, Sendable {
     set { storedSprocketWhitening = newValue }
   }
   public var calibration = FilmCalibration()
+  private var storedReversalCalibration: ReversalCalibration?
+  public var reversalCalibration: ReversalCalibration {
+    get { storedReversalCalibration ?? .init() }
+    set { storedReversalCalibration = newValue }
+  }
   /// Preserves the original calibration while disclosing a missing/replaced sampling source.
   public var calibrationNeedsReview = false
   public var frames: [FrameRecord] = []
@@ -236,13 +229,21 @@ public struct RollProject: Codable, Sendable {
     case inputInterpretation, exportSettings, calibration, calibrationNeedsReview
     case frames, lastActiveFrameID, name
     case storedSprocketWhitening = "sprocketWhitening"
+    case storedFilmType = "filmType"
+    case storedReversalCalibration = "reversalCalibration"
   }
 
-  public init() {
+  public init(filmType: FilmType = .negative) {
+    self.storedFilmType = filmType == .negative ? nil : filmType
+    self.algorithmVersion = filmType.algorithmVersion
     calibration.cmosMatrix = .sonyA7CII
     calibration.matrix = .ledLightSource
     calibration.sampledCMOSMatrix = .sonyA7CII
     calibration.sampledDensityMatrix = .ledLightSource
+    var rev = ReversalCalibration()
+    rev.cmosMatrix = .sonyA7CII
+    rev.sampledCMOSMatrix = .sonyA7CII
+    storedReversalCalibration = rev
   }
 }
 
@@ -390,45 +391,9 @@ public enum ProjectStore {
   }
 
   private static func saveCoordinated(project: RollProject, data: Data, coordinated: URL) throws -> Date {
-        let current = try fileDate(coordinated)
-        if current != nil {
-          // Direct overwrite still preserves damaged and unsupported project files.
-          let original = try Data(contentsOf: coordinated)
-          let existing = try decode(original)
-          let object = try JSONSerialization.jsonObject(with: original) as? [String: Any]
-          let frames = object?["frames"] as? [[String: Any]] ?? []
-          if frames.contains(where: { ($0["adjustments"] as? [String: Any])?["cineonLogLUT"] as? String == "neutral" }) {
-            let backup = coordinated.deletingLastPathComponent().appendingPathComponent(
-              ".printroom-neutral-\(UUID().uuidString).json")
-            try original.write(to: backup, options: .withoutOverwriting)
-          }
-          let header = try JSONDecoder().decode(Header.self, from: original)
-          if header.algorithmVersion == legacyAlgorithmVersion {
-            // Preserve exact original settings before the first save under the new image behavior.
-            // Exclusive creation never overwrites another backup; any failure aborts replacement.
-            let backup = coordinated.deletingLastPathComponent().appendingPathComponent(
-              ".printroom-density-v1-\(UUID().uuidString).json")
-            try original.write(to: backup, options: .withoutOverwriting)
-          } else if header.schemaVersion < RollProject.currentSchemaVersion {
-            // Older app packages cannot read the current schema. Preserve their exact settings
-            // before the first migrated save, with the same atomicity rules.
-            let backup = coordinated.deletingLastPathComponent().appendingPathComponent(
-              ".printroom-schema\(header.schemaVersion)-\(UUID().uuidString).json")
-            try original.write(to: backup, options: .withoutOverwriting)
-          } else if header.algorithmVersion != projectAlgorithmVersion {
-            let backup = coordinated.deletingLastPathComponent().appendingPathComponent(
-              ".\(header.algorithmVersion)-\(UUID().uuidString).json")
-            try original.write(to: backup, options: .withoutOverwriting)
-          } else if existing.frames.contains(where: { previous in
-            guard previous.crop?.geometryVersion == 1 else { return false }
-            return project.frames.first(where: { $0.id == previous.id })?.crop?.geometryVersion != 1
-          }) {
-            // Geometry v2 changes the coordinate contract while retaining schema
-            // 3. Keep the original v1 JSON before its first conversion or removal.
-            let backup = coordinated.deletingLastPathComponent().appendingPathComponent(
-              ".printroom-geometry-v1-\(UUID().uuidString).json")
-            try original.write(to: backup, options: .withoutOverwriting)
-          }
+        if try fileDate(coordinated) != nil {
+          // Refuse to overwrite damaged or unsupported future project files.
+          _ = try decode(Data(contentsOf: coordinated))
         }
         #if os(Windows)
         try PlatformFS.atomicWrite(data, to: coordinated)
@@ -485,9 +450,12 @@ public enum ProjectStore {
       throw ProjectStoreError.invalidProject("原照片仍然可读取，不能将其设置重新关联到另一照片")
     }
     if let collision = project.frames.first(where: { $0.filename == source.filename && $0.id != frameID }) {
-      guard collision.adjustments == FrameAdjustments(), collision.orientation == .identity,
+      guard collision.adjustments == FrameAdjustments(),
+        collision.reversalAdjustments == ReversalFrameAdjustments(),
+        collision.orientation == .identity,
         collision.crop == nil, collision.cropOrigin == nil, !collision.cropNeedsReview,
-        project.calibration.sourceFrameID != collision.id
+        project.calibration.sourceFrameID != collision.id,
+        project.reversalCalibration.sourceFrameID != collision.id
       else {
         throw ProjectStoreError.invalidProject("目标照片已有调色、方向、裁剪或片基来源设置，不能合并")
       }
@@ -524,18 +492,30 @@ public enum ProjectStore {
     do {
       let decoder = JSONDecoder()
       let header = try decoder.decode(Header.self, from: data)
-      guard [1, 2, 3, 4, 5, 6, 7, 8, RollProject.currentSchemaVersion].contains(header.schemaVersion) else {
+      guard (1...RollProject.currentSchemaVersion).contains(header.schemaVersion) else {
         throw ProjectStoreError.unsupportedSchema(header.schemaVersion)
       }
-      guard [legacyAlgorithmVersion, "printroom-density-v2", "printroom-density-v3", "printroom-density-v4", "printroom-density-v5", projectAlgorithmVersion].contains(header.algorithmVersion) else {
+      let supportedAlgorithms = [
+        "printroom-density-v1", "printroom-density-v2", "printroom-density-v3",
+        "printroom-density-v4", "printroom-density-v5", projectAlgorithmVersion,
+        reversalAlgorithmVersion,
+      ]
+      guard supportedAlgorithms.contains(header.algorithmVersion) else {
         throw ProjectStoreError.incompatibleAlgorithm(header.algorithmVersion)
       }
-      decoder.userInfo[migratingLegacyMatrices] = header.schemaVersion < 4
-      decoder.userInfo[migratingSchemaOne] = header.schemaVersion == 1
-      decoder.userInfo[migratingLegacyCrop] = header.schemaVersion < 3
       var project = try decoder.decode(RollProject.self, from: data)
       project.schemaVersion = RollProject.currentSchemaVersion
-      project.algorithmVersion = projectAlgorithmVersion
+      if header.algorithmVersion == reversalAlgorithmVersion {
+        guard project.filmType == .reversal else {
+          throw ProjectStoreError.invalidProject("反转片算法必须对应 filmType=reversal")
+        }
+        project.algorithmVersion = reversalAlgorithmVersion
+      } else {
+        guard project.filmType == .negative else {
+          throw ProjectStoreError.invalidProject("负片算法与 filmType 不匹配")
+        }
+        project.algorithmVersion = projectAlgorithmVersion
+      }
       try validate(project)
       return project
     } catch let error as ProjectStoreError {
@@ -549,18 +529,11 @@ public enum ProjectStore {
     guard project.schemaVersion == RollProject.currentSchemaVersion else {
       throw ProjectStoreError.unsupportedSchema(project.schemaVersion)
     }
-    guard project.algorithmVersion == projectAlgorithmVersion else {
+    guard project.algorithmVersion == project.filmType.algorithmVersion else {
       throw ProjectStoreError.incompatibleAlgorithm(project.algorithmVersion)
     }
-    guard project.assets == ProjectAssetIdentity() else {
-      throw ProjectStoreError.invalidProject("LUT 或 ICC 资产路径/指纹不兼容")
-    }
-    guard project.inputInterpretation == ProjectInputInterpretation(),
-      project.exportSettings.profileSHA256 == project.exportSettings.profile.profileSHA256,
-      [8, 16].contains(project.exportSettings.bitsPerSample), project.exportSettings.embedsICC,
-      !project.exportSettings.dithering
-    else {
-      throw ProjectStoreError.invalidProject("不兼容的输入解释或导出设置")
+    guard [8, 16].contains(project.exportSettings.bitsPerSample) else {
+      throw ProjectStoreError.invalidProject("不兼容的导出位深设置")
     }
     guard project.createdAt.timeIntervalSince1970.isFinite,
       project.updatedAt.timeIntervalSince1970.isFinite
@@ -585,6 +558,9 @@ public enum ProjectStore {
         else { throw ProjectStoreError.invalidProject("RAW 处理身份无效") }
       }
       try validateAdjustments(frame.adjustments)
+      do { try ReversalPipeline.validate(frame.reversalAdjustments) } catch {
+        throw ProjectStoreError.invalidProject(error.localizedDescription)
+      }
       try frame.crop?.validate()
     }
     if let active = project.lastActiveFrameID, !ids.contains(active) {
@@ -594,6 +570,43 @@ public enum ProjectStore {
       throw ProjectStoreError.invalidProject(error.localizedDescription)
     }
     try validateCalibration(project.calibration, frameIDs: ids)
+    try validateReversalCalibration(project.reversalCalibration, frameIDs: ids)
+  }
+
+  private static func validateReversalCalibration(_ calibration: ReversalCalibration, frameIDs: Set<UUID>) throws {
+    func finite(_ value: SIMD3<Float>) -> Bool {
+      value.x.isFinite && value.y.isFinite && value.z.isFinite
+    }
+    do { try ReversalPipeline.validate(calibration) } catch {
+      throw ProjectStoreError.invalidProject(error.localizedDescription)
+    }
+    if let neutralD = calibration.neutralDensity, !finite(neutralD) {
+      throw ProjectStoreError.invalidProject("反转片 Dmin 中性密度必须为有限数值")
+    }
+    guard calibration.borderLinearRGB != nil || calibration.borderDensity == nil,
+      calibration.borderLinearRGB == nil || calibration.borderDensity != nil else {
+      throw ProjectStoreError.invalidProject("反转片片基校准数据不完整")
+    }
+    guard let borderLinear = calibration.borderLinearRGB, let borderDensity = calibration.borderDensity else {
+      guard calibration.fadeGain == SIMD3(repeating: 1),
+        calibration.rollOffsetD == SIMD3(repeating: 0),
+        calibration.sourceFrameID == nil, calibration.selection == nil,
+        calibration.sourceWidth == nil, calibration.sourceHeight == nil
+      else {
+        throw ProjectStoreError.invalidProject("未完成片基采样的反转片状态含有残留校准数据")
+      }
+      return
+    }
+    guard finite(borderLinear), finite(borderDensity),
+      let sourceID = calibration.sourceFrameID, frameIDs.contains(sourceID),
+      let rect = calibration.selection, let width = calibration.sourceWidth,
+      let height = calibration.sourceHeight,
+      width > 0, height > 0,
+      rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
+      rect.x + rect.width <= width, rect.y + rect.height <= height
+    else {
+      throw ProjectStoreError.invalidProject("反转片片基采样来源、尺寸或选区无效")
+    }
   }
 
   private static func validateFilename(_ name: String) throws {
@@ -629,35 +642,15 @@ public enum ProjectStore {
       }
       return
     }
-    guard finite(base), (0..<3).allSatisfy({ base[$0] > 0 }),
+    guard finite(base), (0..<3).allSatisfy({ base[$0] > 0 && calibration.gainRGB[$0] > 0 }),
       let sourceID = calibration.sourceFrameID, frameIDs.contains(sourceID),
       let rect = calibration.selection, let width = calibration.sourceWidth,
       let height = calibration.sourceHeight,
-      width > 0, height > 0, width <= Int.max / height, width * height <= Int.max / 3,
+      width > 0, height > 0,
       rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
-      rect.width <= width, rect.height <= height, rect.x <= width - rect.width,
-      rect.y <= height - rect.height,
-      Double(rect.width) * Double(rect.height) >= 16
+      rect.x + rect.width <= width, rect.y + rect.height <= height
     else {
       throw ProjectStoreError.invalidProject("片基采样来源、尺寸、选区或中位数无效")
-    }
-    let expectedGain = SIMD3<Float>(repeating: 0.75) / base
-    guard finite(expectedGain) else { throw ProjectStoreError.invalidProject("片基 gain 超出有限范围") }
-    for channel in 0..<3 {
-      guard calibration.gainRGB[channel] > 0,
-        abs(calibration.gainRGB[channel] - expectedGain[channel]) <= 1e-6
-          * max(1, abs(expectedGain[channel]))
-      else {
-        throw ProjectStoreError.invalidProject("片基 gain 与采样数据不一致")
-      }
-    }
-    var expected = calibration
-    expected.gainRGB = expectedGain
-    let expectedOffset = try Pipeline.recalibrate(expected, matrix: calibration.sampledDensityMatrix)
-      .filmBaseOffsetCV
-    guard (0..<3).allSatisfy({ abs(calibration.filmBaseOffsetCV[$0] - expectedOffset[$0]) <= 0.01 })
-    else {
-      throw ProjectStoreError.invalidProject("片基 offset 与上次采样数据或当时的矩阵不一致")
     }
   }
 
@@ -803,18 +796,24 @@ public struct ParameterSnapshot: Sendable {
   public let formatVersion: Int
   public let algorithmVersion: String
   public let pivotCV: Int
+  public let filmType: FilmType
   public let sourceID: UUID
   public let sourceName: String
   public let adjustments: FrameAdjustments
+  public let reversalAdjustments: ReversalFrameAdjustments
 
-  public init(frame: FrameRecord) {
-    self.init(sourceID: frame.id, sourceName: frame.filename, adjustments: frame.adjustments)
+  public init(frame: FrameRecord, filmType: FilmType = .negative) {
+    self.init(
+      sourceID: frame.id, sourceName: frame.filename, adjustments: frame.adjustments,
+      algorithmVersion: filmType.algorithmVersion, filmType: filmType,
+      reversalAdjustments: frame.reversalAdjustments)
   }
 
   public init(
     sourceID: UUID, sourceName: String, adjustments: FrameAdjustments,
     formatVersion: Int = currentFormatVersion, algorithmVersion: String = "printroom-density-v6",
-    pivotCV: Int = contrastPivotCV
+    pivotCV: Int = contrastPivotCV, filmType: FilmType = .negative,
+    reversalAdjustments: ReversalFrameAdjustments = .init()
   ) {
     self.sourceID = sourceID
     self.sourceName = sourceName
@@ -822,20 +821,28 @@ public struct ParameterSnapshot: Sendable {
     self.formatVersion = formatVersion
     self.algorithmVersion = algorithmVersion
     self.pivotCV = pivotCV
+    self.filmType = filmType
+    self.reversalAdjustments = reversalAdjustments
   }
 
   /// Value semantics form one reversible transaction. The UI registers before/after with UndoManager.
   public func applying(to project: RollProject, targets: Set<UUID>,
     timing: Bool = true, contrast: Bool = true, lut: Bool = true
   ) throws -> RollProject {
-    guard formatVersion == Self.currentFormatVersion, algorithmVersion == projectAlgorithmVersion,
-      pivotCV == contrastPivotCV
+    guard formatVersion == Self.currentFormatVersion,
+      filmType == project.filmType,
+      algorithmVersion == project.algorithmVersion,
+      filmType == .reversal || pivotCV == contrastPivotCV
     else {
       throw ProjectStoreError.invalidProject("参数快照版本、算法或 pivot 不兼容")
     }
     guard !targets.isEmpty else { throw ProjectStoreError.invalidProject("未选择应用目标") }
     try ProjectStore.validate(project)
-    try ProjectStore.validateAdjustments(adjustments)
+    if filmType == .reversal {
+      try ReversalPipeline.validate(reversalAdjustments)
+    } else {
+      try ProjectStore.validateAdjustments(adjustments)
+    }
     let targetFrames = project.frames.filter { targets.contains($0.id) }
     guard targetFrames.count == targets.count else {
       throw ProjectStoreError.invalidProject("应用目标不属于当前卷")
@@ -851,9 +858,21 @@ public struct ParameterSnapshot: Sendable {
     }
     var updated = project
     for index in updated.frames.indices where targets.contains(updated.frames[index].id) {
-      if timing { updated.frames[index].adjustments.timing = adjustments.timing }
-      if contrast { updated.frames[index].adjustments.contrast = adjustments.contrast }
-      if lut { updated.frames[index].adjustments.cineonLogLUT = adjustments.cineonLogLUT }
+      if filmType == .reversal {
+        if timing {
+          updated.frames[index].reversalAdjustments.exposure = reversalAdjustments.exposure
+          updated.frames[index].reversalAdjustments.red = reversalAdjustments.red
+          updated.frames[index].reversalAdjustments.green = reversalAdjustments.green
+          updated.frames[index].reversalAdjustments.blue = reversalAdjustments.blue
+        }
+        if contrast {
+          updated.frames[index].reversalAdjustments.contrast = reversalAdjustments.contrast
+        }
+      } else {
+        if timing { updated.frames[index].adjustments.timing = adjustments.timing }
+        if contrast { updated.frames[index].adjustments.contrast = adjustments.contrast }
+        if lut { updated.frames[index].adjustments.cineonLogLUT = adjustments.cineonLogLUT }
+      }
     }
     return updated
   }

@@ -216,8 +216,8 @@ struct PreviewCanvas: NSViewRepresentable {
     let p = convert(event.locationInWindow, from: nil)
     guard bounds.contains(p), model?.previewImage != nil, model?.cropPreviewTransition == nil else { return }
     window?.makeFirstResponder(self)
-    if let model, (model.sampling || model.isCropping) && !model.hasImage { return }
-    if (model?.sampling == true || model?.neutralPicking == true) && !imageRect.contains(p) { return }
+    if let model, (model.sampling || model.whitePointSampling || model.isCropping) && !model.hasImage { return }
+    if (model?.sampling == true || model?.whitePointSampling == true || model?.neutralPicking == true) && !imageRect.contains(p) { return }
     start = p
     previous = p
     if let model, model.isCropping, let rect = cropRect,
@@ -228,7 +228,7 @@ struct PreviewCanvas: NSViewRepresentable {
           aspect: .free, geometryVersion: 1,
           freeRatio: Double(model.displayWidth) / Double(model.displayHeight)))
     }
-    if model?.sampling == true { selectionRect = CGRect(origin: p, size: .zero) }
+    if model?.sampling == true || model?.whitePointSampling == true { selectionRect = CGRect(origin: p, size: .zero) }
   }
   override func mouseDragged(with event: NSEvent) {
     guard let start, model?.cropPreviewTransition == nil else { return }
@@ -242,7 +242,7 @@ struct PreviewCanvas: NSViewRepresentable {
     if cropGesture != nil {
       updateCropGesture(to: p)
       refreshCursor()
-    } else if model?.sampling == true {
+    } else if model?.sampling == true || model?.whitePointSampling == true {
       selectionRect = CGRect(
         x: min(start.x, p.x), y: min(start.y, p.y), width: abs(start.x - p.x),
         height: abs(start.y - p.y)
@@ -254,7 +254,7 @@ struct PreviewCanvas: NSViewRepresentable {
       pan.y += p.y - previous.y
     }
     previous = p
-    if model?.sampling != true { constrainPan() }
+    if model?.sampling != true && model?.whitePointSampling != true { constrainPan() }
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
@@ -269,7 +269,7 @@ struct PreviewCanvas: NSViewRepresentable {
       needsDisplay = true
     }
     guard start != nil, let model, model.cropPreviewTransition == nil, model.sourceWidth > 0, model.sourceHeight > 0 else { return }
-    guard (!model.sampling && !model.isCropping) || model.hasImage else { return }
+    guard (!model.sampling && !model.whitePointSampling && !model.isCropping) || model.hasImage else { return }
     let p = convert(event.locationInWindow, from: nil)
     if let gesture = cropGesture {
       if !bounds.contains(p), model.isCropping {
@@ -288,7 +288,7 @@ struct PreviewCanvas: NSViewRepresentable {
         x: (p.x - display.minX) / display.width * displaySize.width,
         y: (p.y - display.minY) / display.height * displaySize.height)
     }
-    if model.sampling, let selected = selectionRect, !selected.isNull, selected.width > 1,
+    if (model.sampling || model.whitePointSampling), let selected = selectionRect, !selected.isNull, selected.width > 1,
       selected.height > 1
     {
       let a = point(selected.origin)
@@ -297,7 +297,9 @@ struct PreviewCanvas: NSViewRepresentable {
       let y = max(0, Int(floor(a.y)))
       let right = min(model.displayWidth, Int(ceil(b.x)))
       let bottom = min(model.displayHeight, Int(ceil(b.y)))
-      model.sampleDisplayedBase(PixelRect(x: x, y: y, width: right - x, height: bottom - y))
+      let rect = PixelRect(x: x, y: y, width: right - x, height: bottom - y)
+      if model.sampling { model.sampleDisplayedBase(rect) }
+      else { model.sampleDisplayedWhitePoint(rect) }
     } else if model.neutralPicking, model.canPickNeutral, display.contains(p), let start,
       hypot(p.x - start.x, p.y - start.y) < 4
     {
@@ -359,8 +361,8 @@ struct PreviewCanvas: NSViewRepresentable {
     if isOverHistogram(point) { return .arrow }
     guard bounds.contains(point), let model, model.previewImage != nil,
       model.cropPreviewTransition == nil else { return .arrow }
-    if (model.sampling || model.isCropping) && !model.hasImage { return .arrow }
-    if model.sampling { return .crosshair }
+    if (model.sampling || model.whitePointSampling || model.isCropping) && !model.hasImage { return .arrow }
+    if model.sampling || model.whitePointSampling { return .crosshair }
     if model.neutralPicking { return Self.neutralCursor }
     if model.isCropping, cropGesture?.handle == .rotate { return rotationCursor(at: point) }
     if model.isCropping, let rect = cropRect, let handle = cropHandle(at: point, rect: rect) {
